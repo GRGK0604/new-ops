@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Private/LAN IP ranges cannot be expressed in XML; public HTTP hosts are rejected in code on release builds. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

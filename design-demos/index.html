@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New-API 安卓客户端 · 设计方向</title>
+<style>
+  :root { --bg: #E4E7EC; --ink: #1C2230; --muted: #5B6476; --line: #C9CED8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 "PingFang SC", "Noto Sans SC", system-ui, sans-serif; }
+  header { max-width: 1320px; margin: 0 auto; padding: 32px 24px 8px; }
+  h1 { font-size: 24px; margin: 0 0 6px; font-weight: 650; }
+  header p { margin: 0; color: var(--muted); max-width: 70ch; }
+  .row { display: flex; gap: 32px; padding: 24px; max-width: 1320px; margin: 0 auto; overflow-x: auto; scroll-snap-type: x mandatory; }
+  figure { margin: 0; flex: 0 0 auto; scroll-snap-align: center; }
+  .phone { width: 406px; height: 860px; border-radius: 52px; background: #10131A; padding: 8px; box-shadow: 0 30px 60px -30px rgba(16,19,26,.45); }
+  .phone iframe { width: 390px; height: 844px; border: 0; border-radius: 44px; display: block; background: #fff; }
+  figcaption { max-width: 406px; padding: 16px 6px 0; }
+  figcaption b { font-size: 17px; display: block; }
+  figcaption span { color: var(--muted); font-size: 14px; display: block; margin: 2px 0 6px; }
+  figcaption a { color: var(--ink); font-size: 14px; }
+  .phone.pending { display: grid; place-items: center; background: #CFD4DD; box-shadow: none; border: 2px dashed var(--line); }
+  .phone.pending p { color: var(--muted); }
+  @media (max-width: 700px) {
+    .phone { width: 92vw; height: calc(92vw * 860 / 406); padding: 6px; border-radius: 40px; }
+    .phone iframe { width: 100%; height: 100%; border-radius: 34px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>New-API 安卓客户端 · 设计方向</h1>
+  <p>方案逐个制作，都用同一份数据和同一套页面结构，区别在交互方式和视觉风格。手机里的界面可以直接点：切底部标签、开关渠道、测速、复制 Key、新建令牌、看日志详情。B 和 C 的思路记在 TODO.md，做好后会出现在这里。</p>
+</header>
+<div class="row">
+  <figure>
+    <div class="phone"><iframe src="a-material.html" title="方案 A"></iframe></div>
+    <figcaption><b>A · 原生规范</b><span>严格按 Material 3 走：大标题栏、底部导航、底部弹层、长按多选。最像系统自带应用，学习成本最低，Compose 落地最快。</span><a href="a-material.html" target="_blank">单独打开</a></figcaption>
+  </figure>
+  <figure>
+    <div class="phone pending"><p>待制作</p></div>
+    <figcaption><b>B · 运维控制台</b><span>深色、信息密度高，面向站长盯盘：顶部常驻健康条、渠道热力格、左滑操作、实时日志流、全局搜索命令面板。</span></figcaption>
+  </figure>
+  <figure>
+    <div class="phone pending"><p>待制作</p></div>
+    <figcaption><b>C · 卡片桌面</b><span>首页是可排列的小组件，令牌做成可翻看的卡片，中间「+」聚合常用操作。对普通用户最友好，观感最轻松。</span></figcaption>
+  </figure>
+</div>
+</body>
+</html>

@@ -1,0 +1,126 @@
+package com.newapi.ops.data
+
+import com.newapi.ops.data.model.Token
+import com.newapi.ops.data.model.TokenAutoGroupsResponse
+import com.newapi.ops.data.model.TokenBatchKeysResponse
+import com.newapi.ops.data.model.TokenBatchRequest
+import com.newapi.ops.data.model.TokenKeyResponse
+import com.newapi.ops.data.model.TokenPage
+import com.newapi.ops.data.model.TokenSaveRequest
+import com.newapi.ops.data.model.TokenStatusRequest
+import com.newapi.ops.data.model.UserGroupOption
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+class TokenApi(private val client: ApiClient) {
+
+    suspend fun list(
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): TokenPage = client.get<TokenPage?>(
+        path = "/api/token/",
+        query = mapOf(
+            "p" to page.toString(),
+            "page_size" to pageSize.toString(),
+        ),
+    ) ?: TokenPage(page = page, pageSize = pageSize)
+
+    suspend fun search(
+        keyword: String = "",
+        token: String = "",
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): TokenPage = client.get<TokenPage?>(
+        path = "/api/token/search",
+        query = mapOf(
+            "keyword" to keyword.trim().takeIf { it.isNotEmpty() },
+            "token" to token.trim().takeIf { it.isNotEmpty() },
+            "p" to page.toString(),
+            "page_size" to pageSize.toString(),
+        ),
+    ) ?: TokenPage(page = page, pageSize = pageSize)
+
+    suspend fun getById(id: Long): Token = client.get("/api/token/$id")
+
+    suspend fun create(request: TokenSaveRequest) {
+        client.post<TokenSaveRequest, Unit>(
+            path = "/api/token/",
+            body = request,
+        )
+    }
+
+    suspend fun update(request: TokenSaveRequest): Token =
+        client.put("/api/token/", request)
+
+    suspend fun setStatus(id: Long, status: Int): Token =
+        client.put(
+            path = "/api/token/",
+            body = TokenStatusRequest(id = id, status = status),
+            query = mapOf("status_only" to "true"),
+        )
+
+    suspend fun delete(id: Long) {
+        client.delete<Unit>("/api/token/$id")
+    }
+
+    suspend fun deleteBatch(ids: List<Long>): Int =
+        client.post<TokenBatchRequest, Int?>(
+            path = "/api/token/batch",
+            body = TokenBatchRequest(ids = ids),
+        ) ?: 0
+
+    suspend fun revealKey(id: Long): String {
+        val res = client.post<TokenKeyResponse>("/api/token/$id/key")
+        return Token.formatFullTokenKey(res.key)
+    }
+
+    suspend fun revealKeysBatch(ids: List<Long>): Map<Long, String> {
+        val res = client.post<TokenBatchRequest, TokenBatchKeysResponse?>(
+            path = "/api/token/batch/keys",
+            body = TokenBatchRequest(ids = ids),
+        ) ?: return emptyMap()
+        return buildMap {
+            for ((k, v) in res.keys) {
+                val id = k.toLongOrNull() ?: continue
+                if (v.isNotBlank()) {
+                    put(id, Token.formatFullTokenKey(v))
+                }
+            }
+        }
+    }
+
+    suspend fun getSelfGroups(): List<UserGroupOption> {
+        val obj = client.get<JsonObject?>("/api/user/self/groups") ?: return emptyList()
+        return obj.entries.map { (name, elem) ->
+            val groupObj = runCatching { elem.jsonObject }.getOrNull()
+            val desc = groupObj?.get("desc")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val ratioPrim = groupObj?.get("ratio")?.jsonPrimitive
+            val ratioNum = ratioPrim?.doubleOrNull
+            val isAuto = name == "auto" || ratioPrim?.contentOrNull.equals("auto", ignoreCase = true)
+            UserGroupOption(
+                name = name,
+                ratio = ratioNum,
+                isAuto = isAuto,
+                desc = desc,
+            )
+        }.sortedWith(
+            compareBy<UserGroupOption>(
+                { it.name != "auto" && it.name != "default" },
+                { it.name != "default" },
+                { it.name },
+            ),
+        )
+    }
+
+    suspend fun getUserModels(group: String? = null): List<String> =
+        client.get<List<String>?>(
+            path = "/api/user/models",
+            query = mapOf("group" to group?.takeIf { it.isNotBlank() }),
+        ).orEmpty().distinct().sorted()
+
+    suspend fun getAutoGroups(): TokenAutoGroupsResponse =
+        client.get<TokenAutoGroupsResponse?>("/api/token/auto-groups") ?: TokenAutoGroupsResponse()
+}

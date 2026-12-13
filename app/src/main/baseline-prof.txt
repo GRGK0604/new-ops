@@ -1,0 +1,10 @@
+HSPLcom/newapi/ops/App**;->**(**)**
+HSPLcom/newapi/ops/MainActivity**;->**(**)**
+HSPLcom/newapi/ops/ui/**;->**(**)**
+HSPLcom/newapi/ops/util/**;->**(**)**
+HSPLcom/newapi/ops/data/model/**;->**(**)**
+Lcom/newapi/ops/App**;
+Lcom/newapi/ops/MainActivity**;
+Lcom/newapi/ops/ui/**;
+Lcom/newapi/ops/util/**;
+Lcom/newapi/ops/data/model/**;
