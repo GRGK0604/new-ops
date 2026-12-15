@@ -1,6 +1,5 @@
 package com.newapi.ops.ui.home
 
-import com.newapi.ops.data.model.LogStat
 import com.newapi.ops.data.model.QuotaData
 import java.time.Instant
 import java.time.LocalDate
@@ -22,9 +21,10 @@ data class UsageBucket(
     val requests: Long,
 )
 
+/** 模型排行里的一行；[value] 是所选指标的值（消耗额度、Tokens 或请求数）。 */
 data class ModelShareItem(
     val model: String,
-    val quota: Long,
+    val value: Long,
     val percent: Float,
     val isOther: Boolean = false,
 )
@@ -33,30 +33,27 @@ data class ModelShareItem(
 enum class Breakdown {
     Available,
 
-    /** 「1 小时」：只有整点小时数据，拆不出这一小时内的分布。 */
-    NeedsLongerRange,
-
     /** 站点关闭了数据看板统计（`enable_data_export=false`），没有按小时数据。 */
     DataExportOff,
 }
 
 /**
  * 一个时间窗的概览数字。null 表示拿不到准确值（界面显示「—」），不拿近似值顶替。
- * @property rpm 服务端固定统计最近 60 秒，与时间窗无关。
  */
 data class UsageSummary(
     val spendQuota: Long?,
     val requests: Long?,
     val tokens: Long?,
-    val successRate: Double?,
-    val rpm: Long?,
-    val tpm: Long?,
+    /** 平均 RPM / TPM：区间内请求数、Tokens 除以区间分钟数（与网页端数据看板的「平均 RPM / TPM」同口径）。 */
+    val avgRpm: Double? = null,
+    val avgTpm: Double? = null,
     val breakdown: Breakdown,
     val buckets: List<UsageBucket>,
-    val modelShares: List<ModelShareItem>,
+    /** 按指标分别排好的模型排行（前 [UsageAggregator.TopModels] 个 + 「其他」），切换指标时直接取用。 */
+    val modelShares: Map<TrendMetric, List<ModelShareItem>>,
 )
 
-/** 概览页的按时间窗分桶、模型消耗占比与成功率（纯函数）。 */
+/** 概览页的按时间窗分桶与模型消耗占比（纯函数）。 */
 object UsageAggregator {
 
     private val monthDayFmt = DateTimeFormatter.ofPattern("M/d", Locale.US)
@@ -73,7 +70,7 @@ object UsageAggregator {
         nowSec: Long,
         zone: ZoneId = ZoneId.systemDefault(),
     ): List<UsageBucket> {
-        val unit = window.unit ?: return emptyList()
+        val unit = window.unit
         val starts = window.bucketStarts
         if (starts.isEmpty()) return emptyList()
         val quota = LongArray(starts.size)
@@ -146,7 +143,7 @@ object UsageAggregator {
                 }
                 axis to title
             }
-            BucketUnit.Week -> {
+            BucketUnit.ThreeDays, BucketUnit.Week -> {
                 val last = (nextStart?.let { Instant.ofEpochSecond(it - 1) } ?: Instant.ofEpochSecond(window.endSec))
                     .atZone(zone).toLocalDate()
                 date.format(monthDayFmt) to
@@ -159,24 +156,35 @@ object UsageAggregator {
         }
     }
 
-    fun aggregateModelShare(rows: List<QuotaData>): List<ModelShareItem> {
+    /** 模型消耗列出的模型数，其余合并成「其他」。 */
+    const val TopModels = 6
+
+    fun aggregateModelShare(
+        rows: List<QuotaData>,
+        metric: TrendMetric = TrendMetric.Spend,
+        top: Int = TopModels,
+    ): List<ModelShareItem> {
         val byModel = LinkedHashMap<String, Long>()
         for (row in rows) {
             val name = row.modelName.ifBlank { "未知模型" }
-            if (row.quota <= 0L) continue
-            byModel[name] = (byModel[name] ?: 0L) + row.quota
+            val v = when (metric) {
+                TrendMetric.Spend -> row.quota
+                TrendMetric.Tokens -> row.tokenUsed
+                TrendMetric.Requests -> row.count
+            }
+            if (v <= 0L) continue
+            byModel[name] = (byModel[name] ?: 0L) + v
         }
         val total = byModel.values.sum()
         if (total <= 0L) return emptyList()
 
         val sorted = byModel.entries.sortedByDescending { it.value }
-        val top = sorted.take(5)
-        val restQuota = sorted.drop(5).sumOf { it.value }
+        val restQuota = sorted.drop(top).sumOf { it.value }
 
-        val list = top.map { (model, quota) ->
+        val list = sorted.take(top).map { (model, quota) ->
             ModelShareItem(
                 model = model,
-                quota = quota,
+                value = quota,
                 percent = (quota.toFloat() / total.toFloat()) * 100f,
                 isOther = false,
             )
@@ -186,7 +194,7 @@ object UsageAggregator {
             list.add(
                 ModelShareItem(
                     model = "其他",
-                    quota = restQuota,
+                    value = restQuota,
                     percent = (restQuota.toFloat() / total.toFloat()) * 100f,
                     isOther = true,
                 ),
@@ -195,46 +203,47 @@ object UsageAggregator {
         return list
     }
 
-    /** 成功率 = 消费日志 /（消费 + 错误日志）；任一计数拿不到或两者都为 0 时返回 null（显示「—」），不做猜测。 */
-    fun computeSuccessRate(consumeCount: Long?, errorCount: Long?): Double? =
-        if (consumeCount != null && errorCount != null && (consumeCount + errorCount) > 0L) {
-            (consumeCount.toDouble() / (consumeCount + errorCount).toDouble()) * 100.0
-        } else {
-            null
-        }
-
     /**
-     * 汇总一个时间窗：消耗、请求数来自按秒精确统计的日志接口（失败时才退回小时数据之和）；
-     * Tokens、趋势与模型占比只有小时数据这一个来源，时间窗不能按整点拆分（「1 小时」）或站点没开统计时不给。
+     * 汇总一个时间窗：消耗、请求数、Tokens、趋势与模型占比全部由 `/api/data` 的按小时预聚合行 [rows] 一次算出；
+     * 站点关闭了数据看板统计且无数据时返回 [Breakdown.DataExportOff]，各项置 null（显示「—」），不拿 0 误导用户。
      */
     fun summarize(
         window: UsageWindow,
         rows: List<QuotaData>,
-        stat: LogStat?,
-        consumeCount: Long?,
-        errorCount: Long?,
         dataExportEnabled: Boolean?,
         nowSec: Long,
         zone: ZoneId = ZoneId.systemDefault(),
     ): UsageSummary {
-        val breakdown = when {
-            window.unit == null -> Breakdown.NeedsLongerRange
-            rows.isEmpty() && dataExportEnabled == false -> Breakdown.DataExportOff
-            else -> Breakdown.Available
+        if (rows.isEmpty() && dataExportEnabled == false) {
+            return UsageSummary(
+                spendQuota = null,
+                requests = null,
+                tokens = null,
+                breakdown = Breakdown.DataExportOff,
+                buckets = emptyList(),
+                modelShares = emptyMap(),
+            )
         }
-        val available = breakdown == Breakdown.Available
-        val inWindow = if (available) rows.filter { it.createdAt in window.startSec..window.endSec } else emptyList()
-        val buckets = if (available) aggregate(inWindow, window, nowSec, zone) else emptyList()
+        val inWindow = rows.filter { it.createdAt in window.startSec..window.endSec }
+        val buckets = aggregate(inWindow, window, nowSec, zone)
+        val requests = buckets.sumOf { it.requests }
+        val tokens = buckets.sumOf { it.tokens }
+        val minutes = windowMinutes(window, nowSec)
         return UsageSummary(
-            spendQuota = stat?.quota ?: if (available) buckets.sumOf { it.quota } else null,
-            requests = consumeCount ?: if (available) buckets.sumOf { it.requests } else null,
-            tokens = if (available) buckets.sumOf { it.tokens } else null,
-            successRate = computeSuccessRate(consumeCount, errorCount),
-            rpm = stat?.rpm,
-            tpm = stat?.tpm,
-            breakdown = breakdown,
+            spendQuota = buckets.sumOf { it.quota },
+            requests = requests,
+            tokens = tokens,
+            avgRpm = requests / minutes,
+            avgTpm = tokens / minutes,
+            breakdown = Breakdown.Available,
             buckets = buckets,
-            modelShares = if (available) aggregateModelShare(inWindow) else emptyList(),
+            modelShares = TrendMetric.entries.associateWith { aggregateModelShare(inWindow, it) },
         )
+    }
+
+    /** 区间已经过去的分钟数：终点取「现在」与区间终点里较早的一个，至少按 1 分钟算。 */
+    fun windowMinutes(window: UsageWindow, nowSec: Long): Double {
+        val end = minOf(window.endSec, nowSec)
+        return ((end - window.startSec + 1).toDouble() / 60.0).coerceAtLeast(1.0)
     }
 }

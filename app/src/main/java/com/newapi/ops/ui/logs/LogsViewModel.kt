@@ -8,6 +8,13 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.newapi.ops.AppContainer
 import com.newapi.ops.LogFilterRequest
 import com.newapi.ops.SiteSession
+import com.newapi.ops.data.ApiException
+import com.newapi.ops.data.AuditApiMissingException
+import com.newapi.ops.data.model.AuditCategory
+import com.newapi.ops.data.model.AuditLogEntry
+import com.newapi.ops.data.model.AuditPage
+import com.newapi.ops.data.model.AuditQueryFilter
+import com.newapi.ops.data.model.AuditResult
 import com.newapi.ops.data.model.LogEntry
 import com.newapi.ops.data.model.LogQueryFilter
 import com.newapi.ops.data.model.LogStat
@@ -68,19 +75,61 @@ data class LogsState(
     val tokenOptions: List<String> = emptyList(),
     val channelOptions: List<ChannelOption> = emptyList(),
     val message: UiMessage? = null,
+    // 「管理」：审计日志（登录、账户安全、管理员操作、访问令牌）。选中时 [logType] 与消费日志的筛选暂不生效。
+    val auditMode: Boolean = false,
+    val auditCategory: AuditCategory? = null,
+    val auditResult: AuditResult = AuditResult.All,
+    val auditUsername: String = "",
+    val auditSearchField: AuditSearchField = AuditSearchField.Username,
+    /** 列表当前展示的是审计记录。只在首屏提交时切换，切换期间旧内容保持（占位过渡）。 */
+    val showingAudit: Boolean = false,
+    val auditSections: List<AuditSection> = emptyList(),
+    /** 当前查询下失败的条数；没取到时为 null。 */
+    val auditFailureCount: Long? = null,
+    /** 管理员没有 `audit:read` 权限（`/api/audit` 返回 403），退回只看自己的记录。 */
+    val auditSelfOnly: Boolean = false,
+    /**
+     * 服务端没有审计接口（旧版，`/api/audit` 返回 NoRoute 的 404）：「管理」改看普通日志里的 `type = 3`
+     * （分类选「登录」时 `type = 7`），用普通日志的行与详情。结果筛选不可用，管理员可按用户名筛选。
+     */
+    val manageLegacy: Boolean = false,
+    /** 列表当前展示的是旧版管理日志（`type = 3`）。和 [showingAudit] 一样只在首屏提交时切换。 */
+    val showingLegacyManage: Boolean = false,
 ) {
+    /** 「管理」走旧版普通日志接口。 */
+    val legacyManageMode: Boolean
+        get() = auditMode && manageLegacy
+
+    /** 「管理」下能否按用户名筛选：管理员的全站审计视角，或旧版接口下的管理员。 */
+    val canFilterAuditUser: Boolean
+        get() = isAdmin && (manageLegacy || !auditSelfOnly)
+
+    /** 旧版接口下普通用户的「管理」没有可搜的字段（管理日志没有有用的 Request ID）：不显示搜索。 */
+    val canSearch: Boolean
+        get() = !(legacyManageMode && !isAdmin)
+
     val hasExtraFilters: Boolean
-        get() = modelName.isNotBlank() ||
-            tokenName.isNotBlank() ||
-            channelId != null ||
-            username.isNotBlank() ||
-            logType in LogType.ExtraOptions
+        get() = if (legacyManageMode) {
+            auditCategory == AuditCategory.Login || (canFilterAuditUser && auditUsername.isNotBlank())
+        } else if (auditMode) {
+            auditCategory != null || auditResult != AuditResult.All || (canFilterAuditUser && auditUsername.isNotBlank())
+        } else {
+            modelName.isNotBlank() ||
+                tokenName.isNotBlank() ||
+                channelId != null ||
+                username.isNotBlank() ||
+                logType in LogType.ExtraOptions
+        }
 
     val hasAnyFilter: Boolean
         get() = isNonDefaultRange ||
-            logType != LogType.All ||
+            (!auditMode && logType != LogType.All) ||
             hasExtraFilters ||
             searchQuery.isNotBlank()
+
+    /** 列表当前展示的内容是否为空（消费日志或审计记录，取决于 [showingAudit]）。 */
+    val isListEmpty: Boolean
+        get() = if (showingAudit) auditSections.isEmpty() else sections.isEmpty()
 
     val rangeChipLabel: String
         get() = timeRange.collapsedLabel(customFromSec, customToSec)
@@ -104,6 +153,15 @@ private data class LogPageQuery(
     val isAdmin: Boolean,
     val emptyWildcardOnly: Boolean,
     val matchHint: String?,
+    /** 旧版服务端的「管理」（`type = 3`）：不取消耗统计与错误数。 */
+    val legacyManage: Boolean = false,
+)
+
+/** 已提交的审计日志查询。[wantAll] 为管理员：先走 `/api/audit`，没有权限时退回 `/api/audit/self`。 */
+private data class AuditPageQuery(
+    val filter: AuditQueryFilter,
+    val wantAll: Boolean,
+    val matchHint: String?,
 )
 
 class LogsViewModel(
@@ -122,6 +180,7 @@ class LogsViewModel(
     val pendingLogFilter = session.pendingLogFilter
 
     private val pager = PageSession<LogPageQuery, LogEntry>(viewModelScope)
+    private val auditPager = PageSession<AuditPageQuery, AuditLogEntry>(viewModelScope)
     private val debouncer = QueryDebouncer(viewModelScope, SEARCH_DEBOUNCE_MS)
 
     /** 唯一原始分页快照（含版本号与详情索引）；sections 由它与最新站点显示配置共同投影得出。 */
@@ -131,6 +190,15 @@ class LogsViewModel(
     private var presentedStatus: SiteStatus? = null
     private var reprojectJob: Job? = null
 
+    /** 审计记录的原始快照（详情反查用）与上一次投影所用的站点配置。 */
+    private var auditSnapshot = AuditSnapshot()
+    private var auditVersion = 0L
+    private var auditPresentedStatus: SiteStatus? = null
+    private var auditReprojectJob: Job? = null
+
+    /** `/api/audit` 返回过 403：本会话内直接走 `/api/audit/self`，下拉刷新时重新尝试。 */
+    private var auditForcedSelf = false
+
     init {
         viewModelScope.launch {
             container.statuses
@@ -139,11 +207,14 @@ class LogsViewModel(
                 .drop(1)
                 .collect { siteStatus ->
                     scheduleReproject(siteStatus)
+                    scheduleAuditReproject(siteStatus)
                 }
         }
     }
 
     fun findEntry(key: String): LogEntry? = rawSnapshot.entryByKey[key]
+
+    fun findAuditEntry(key: String): AuditLogEntry? = auditSnapshot.entryByKey[key]
 
     private fun scheduleReproject(siteStatus: SiteStatus?) {
         reprojectJob?.cancel()
@@ -170,12 +241,35 @@ class LogsViewModel(
         }
     }
 
+    /** 站点显示配置变化时重新格式化审计行（额度调整类摘要里的金额随币种变化）。 */
+    private fun scheduleAuditReproject(siteStatus: SiteStatus?) {
+        auditReprojectJob?.cancel()
+        val snapshot = auditSnapshot
+        val version = auditVersion
+        if (snapshot.entries.isEmpty()) {
+            auditPresentedStatus = siteStatus
+            return
+        }
+        auditReprojectJob = viewModelScope.launch {
+            val rebuilt = withContext(Dispatchers.Default) {
+                AuditSectionPresenter.merge(emptyList(), snapshot.entries, siteStatus)
+            }
+            if (auditVersion != version || container.statuses.value[siteId] != siteStatus) return@launch
+            auditPresentedStatus = siteStatus
+            _state.update { it.copy(auditSections = rebuilt) }
+        }
+    }
+
     private fun updateState(transform: (LogsState) -> LogsState) {
         _state.update { prev ->
             val next = transform(prev)
             if (
                 next.searchQuery == prev.searchQuery &&
                 next.searchField == prev.searchField &&
+                next.auditSearchField == prev.auditSearchField &&
+                next.auditMode == prev.auditMode &&
+                next.manageLegacy == prev.manageLegacy &&
+                next.auditCategory == prev.auditCategory &&
                 next.isAdmin == prev.isAdmin &&
                 next.hasAnyFilter == prev.hasAnyFilter &&
                 next.emptyDescription == prev.emptyDescription
@@ -183,11 +277,25 @@ class LogsViewModel(
                 next
             } else {
                 next.copy(
-                    emptyDescription = LogQueryResolver.buildEmptyDescription(
-                        trimmedQuery = next.searchQuery.trim(),
-                        activeField = next.searchField,
-                        hasAnyFilter = next.hasAnyFilter,
-                    ),
+                    emptyDescription = if (next.legacyManageMode) {
+                        LogQueryResolver.buildLegacyManageEmptyDescription(
+                            trimmedQuery = next.searchQuery.trim(),
+                            hasAnyFilter = next.hasAnyFilter,
+                            login = next.auditCategory == AuditCategory.Login,
+                        )
+                    } else if (next.auditMode) {
+                        LogQueryResolver.buildAuditEmptyDescription(
+                            trimmedQuery = next.searchQuery.trim(),
+                            field = next.auditSearchField,
+                            hasAnyFilter = next.hasAnyFilter,
+                        )
+                    } else {
+                        LogQueryResolver.buildEmptyDescription(
+                            trimmedQuery = next.searchQuery.trim(),
+                            activeField = next.searchField,
+                            hasAnyFilter = next.hasAnyFilter,
+                        )
+                    },
                 )
             }
         }
@@ -202,6 +310,7 @@ class LogsViewModel(
             LogsState(
                 loadedSiteId = site.id,
                 isAdmin = site.isAdmin,
+                manageLegacy = session.auditApiMissing,
             )
         }
         loadFilterSuggestions(site.isAdmin)
@@ -221,9 +330,14 @@ class LogsViewModel(
 
         val siteNeedsInit = _state.value.loadedSiteId != site.id
         updateState { st ->
-            val base = if (siteNeedsInit) LogsState(loadedSiteId = site.id, isAdmin = site.isAdmin) else st
+            val base = if (siteNeedsInit) {
+                LogsState(loadedSiteId = site.id, isAdmin = site.isAdmin, manageLegacy = session.auditApiMissing)
+            } else {
+                st
+            }
             base.copy(
                 logType = LogType.All,
+                auditMode = false,
                 tokenName = request.tokenName.orEmpty(),
                 channelId = if (site.isAdmin) request.channelId else null,
                 channelName = if (site.isAdmin) resolvedChannelName else "",
@@ -231,17 +345,20 @@ class LogsViewModel(
                 username = "",
                 searchQuery = "",
                 searchField = LogSearchField.Model,
+                auditSearchField = AuditSearchField.Username,
                 isSearching = false,
             )
         }
         if (siteNeedsInit) {
             loadFilterSuggestions(site.isAdmin)
         }
-        reload(showSkeleton = siteNeedsInit || rawSnapshot.isEmpty)
+        reload(showSkeleton = siteNeedsInit || _state.value.isListEmpty)
     }
 
     fun refresh() {
         val isAdmin = container.siteStore.getSite(siteId)?.isAdmin == true
+        // 权限可能已被调整：下拉刷新时重新尝试全站审计。
+        auditForcedSelf = false
         loadFilterSuggestions(isAdmin)
         reload(showSkeleton = false, showRefreshIndicator = true)
     }
@@ -256,6 +373,7 @@ class LogsViewModel(
                     isSearching = false,
                     searchQuery = "",
                     searchField = LogSearchField.Model,
+                    auditSearchField = AuditSearchField.Username,
                 )
             }
             if (hadQuery || hadPendingSearch) {
@@ -271,6 +389,7 @@ class LogsViewModel(
             st.copy(
                 searchQuery = query,
                 searchField = LogQueryResolver.detectSearchField(query, st.isAdmin, st.tokenOptions, st.modelOptions),
+                auditSearchField = auditSearchFieldFor(st, query),
             )
         }
         debouncer.schedule { reload(showSkeleton = false) }
@@ -294,6 +413,7 @@ class LogsViewModel(
                         it.tokenOptions,
                         it.modelOptions,
                     ),
+                    auditSearchField = auditSearchFieldFor(it, it.searchQuery),
                 )
             }
             reload(showSkeleton = false)
@@ -319,8 +439,82 @@ class LogsViewModel(
     }
 
     fun setLogType(type: LogType) {
-        if (_state.value.logType == type) return
-        updateState { it.copy(logType = type) }
+        val cur = _state.value
+        if (!cur.auditMode && cur.logType == type) return
+        updateState { it.copy(logType = type, auditMode = false) }
+        reload(showSkeleton = false)
+    }
+
+    /** 一级筛选「管理」：改看审计日志（旧版服务端改看 `type = 3` 的普通日志）。 */
+    fun selectAudit() {
+        if (_state.value.auditMode) return
+        if (_state.value.manageLegacy && !_state.value.isAdmin) debouncer.cancel()
+        updateState {
+            withoutUnsupportedSearch(it.copy(auditMode = true)).let { st ->
+                st.copy(auditSearchField = auditSearchFieldFor(st, st.searchQuery))
+            }
+        }
+        reload(showSkeleton = false)
+    }
+
+    /** 旧版接口的分类只有两种：「登录」（`type = 7`）和其余操作（`null`，`type = 3`）。 */
+    private fun legacyCategory(category: AuditCategory?): AuditCategory? =
+        category.takeIf { it == AuditCategory.Login }
+
+    /** 「管理」下搜索框匹配的字段。旧版接口只能按用户名查（管理日志没有 Request ID）。 */
+    private fun auditSearchFieldFor(st: LogsState, query: String): AuditSearchField =
+        if (st.manageLegacy) AuditSearchField.Username else LogQueryResolver.detectAuditSearchField(query, st.canFilterAuditUser)
+
+    /** 旧版接口下普通用户的「管理」没有可搜的字段：收起搜索并清空搜索词。 */
+    private fun withoutUnsupportedSearch(st: LogsState): LogsState =
+        if (st.canSearch) st else st.copy(isSearching = false, searchQuery = "", searchField = LogSearchField.Model)
+
+    /**
+     * 首次发现服务端没有审计接口：本会话记住（[SiteSession.auditApiMissing]），清掉旧接口不支持的分类 / 结果筛选，
+     * 按旧版接口重新加载「管理」。
+     */
+    private fun enterLegacyManage(showSkeleton: Boolean) {
+        if (!_state.value.isAdmin) debouncer.cancel()
+        updateState { cur ->
+            withoutUnsupportedSearch(
+                cur.copy(
+                    manageLegacy = true,
+                    auditCategory = legacyCategory(cur.auditCategory),
+                    auditResult = AuditResult.All,
+                    auditSelfOnly = false,
+                    auditFailureCount = null,
+                ),
+            ).let { st -> st.copy(auditSearchField = auditSearchFieldFor(st, st.searchQuery)) }
+        }
+        reload(showSkeleton = showSkeleton)
+    }
+
+    fun clearAuditCategory() {
+        if (_state.value.auditCategory == null) return
+        updateState { it.copy(auditCategory = null) }
+        reload(showSkeleton = false)
+    }
+
+    fun clearAuditResult() {
+        if (_state.value.auditResult == AuditResult.All) return
+        updateState { it.copy(auditResult = AuditResult.All) }
+        reload(showSkeleton = false)
+    }
+
+    fun clearAuditUsername() {
+        if (_state.value.auditUsername.isEmpty()) return
+        updateState { it.copy(auditUsername = "") }
+        reload(showSkeleton = false)
+    }
+
+    fun applyAuditFilterSheet(category: AuditCategory?, result: AuditResult, username: String) {
+        updateState {
+            it.copy(
+                auditCategory = if (it.manageLegacy) legacyCategory(category) else category,
+                auditResult = if (it.manageLegacy) AuditResult.All else result,
+                auditUsername = if (it.canFilterAuditUser) username.trim() else "",
+            )
+        }
         reload(showSkeleton = false)
     }
 
@@ -373,6 +567,25 @@ class LogsViewModel(
 
     fun resetFilters() {
         debouncer.cancel()
+        if (_state.value.auditMode) {
+            updateState {
+                it.copy(
+                    timeRange = TimeRange.OneDay,
+                    customFromSec = null,
+                    customToSec = null,
+                    auditCategory = null,
+                    auditResult = AuditResult.All,
+                    auditUsername = "",
+                    searchQuery = "",
+                    searchField = LogSearchField.Model,
+                    auditSearchField = auditSearchFieldFor(it, ""),
+                    isSearching = false,
+                    collapsedSections = emptySet(),
+                )
+            }
+            reload(showSkeleton = false)
+            return
+        }
         updateState {
             it.copy(
                 timeRange = TimeRange.OneDay,
@@ -396,10 +609,16 @@ class LogsViewModel(
     fun reload(showSkeleton: Boolean = false, showRefreshIndicator: Boolean = false) {
         val site = container.siteStore.getSite(siteId) ?: return
         if (!site.isLoggedIn) return
+        if (_state.value.auditMode && !session.auditApiMissing) {
+            reloadAudit(site.id, site.isAdmin, showSkeleton, showRefreshIndicator)
+            return
+        }
+        // 列表交还给普通日志（含旧版服务端的「管理」）：审计那边在途的首屏 / 追加作废。
+        auditPager.cancel()
         val isAdmin = site.isAdmin
         val cur = _state.value
         val (startSec, endSec) = LogQueryResolver.resolveTimeWindow(cur.timeRange, cur.customFromSec, cur.customToSec)
-        val pageQuery = LogPageQuery(
+        val pageQuery = if (cur.auditMode) buildLegacyManageQuery(cur, isAdmin, startSec, endSec) else LogPageQuery(
             filter = LogQueryResolver.buildQueryFilter(
                 logType = cur.logType,
                 modelNameFilter = cur.modelName,
@@ -424,7 +643,7 @@ class LogsViewModel(
             query = pageQuery,
             showSkeleton = showSkeleton,
             showRefreshIndicator = showRefreshIndicator,
-            hasExistingItems = rawSnapshot.isNotEmpty,
+            hasExistingItems = !cur.isListEmpty,
             updatePaging = { transform ->
                 updateState { it.copy(paging = transform(it.paging), isAdmin = isAdmin) }
             },
@@ -433,6 +652,13 @@ class LogsViewModel(
                     fetchedStat = null
                     fetchedErrorCount = 0L
                     return@reload PageBatch(emptyList(), 0L)
+                }
+                if (q.legacyManage) {
+                    // 管理日志没有消耗，RPM / TPM 与它无关，也没有错误记录：只取列表。
+                    fetchedStat = null
+                    fetchedErrorCount = 0L
+                    val pageData = apis.logApi.list(isAdmin = q.isAdmin, page = page, pageSize = PAGE_SIZE, filter = q.filter)
+                    return@reload PageBatch(pageData.items, pageData.total)
                 }
                 val filter = q.filter
                 val (pageData, stat, errCount) = coroutineScope {
@@ -488,6 +714,7 @@ class LogsViewModel(
                 rawSnapshot = snapshot
                 nextItemSeq = nextSeq
                 presentedStatus = siteStatus
+                clearAuditSnapshot()
 
                 val effectiveStat = fetchedStat ?: if (q.filter.requestId != null && !loaded.paging.hasMore) {
                     LogStat(quota = items.sumOf { if (it.isError) 0L else it.quota }, rpm = 0L, tpm = 0L)
@@ -502,6 +729,10 @@ class LogsViewModel(
                         loadedSiteId = site.id,
                         sections = sections,
                         sectionsVersion = snapshot.version,
+                        showingAudit = false,
+                        showingLegacyManage = q.legacyManage,
+                        auditSections = emptyList(),
+                        auditFailureCount = null,
                         stat = effectiveStat,
                         liveRate = fetchedStat?.let { LiveRate(rpm = it.rpm, tpm = it.tpm) },
                         errorCount = fetchedErrorCount,
@@ -521,9 +752,9 @@ class LogsViewModel(
                         paging = it.paging.copy(
                             isLoading = false,
                             isRefreshing = false,
-                            error = if (sk || it.sections.isEmpty()) msg else it.paging.error,
+                            error = if (sk || it.isListEmpty) msg else it.paging.error,
                         ),
-                        message = if (!sk && it.sections.isNotEmpty()) UiMessage(msg) else null,
+                        message = if (!sk && !it.isListEmpty) UiMessage(msg) else null,
                     )
                 }
             },
@@ -534,6 +765,10 @@ class LogsViewModel(
     fun loadNextPage(retry: Boolean = false) {
         val site = container.siteStore.getSite(siteId) ?: return
         if (!site.isLoggedIn) return
+        if (_state.value.showingAudit) {
+            loadNextAuditPage(retry)
+            return
+        }
 
         pager.loadMore(
             paging = _state.value.paging,
@@ -600,6 +835,220 @@ class LogsViewModel(
                 }
             },
             fallbackError = "加载更多日志失败",
+        )
+    }
+
+    /**
+     * 旧版服务端的「管理」：`GET /api/log/?type=3`（普通用户 `/api/log/self?type=3`），分类选「登录」时 `type=7`。
+     * 旧接口能用的条件只有类型、时间窗和用户名（管理员，`logs.username` 精确匹配：`rc.11` 起是操作者，更早是被操作的用户）；
+     * 搜索框里的用户名优先于筛选面板里的。
+     */
+    private fun buildLegacyManageQuery(cur: LogsState, isAdmin: Boolean, startSec: Long?, endSec: Long?): LogPageQuery {
+        val query = cur.searchQuery.trim()
+        val username = if (isAdmin) query.ifEmpty { cur.auditUsername.trim() }.takeIf { it.isNotEmpty() } else null
+        return LogPageQuery(
+            filter = LogQueryFilter(
+                type = if (cur.auditCategory == AuditCategory.Login) LogType.Login.code else LogType.Manage.code,
+                startTimestamp = startSec,
+                endTimestamp = endSec,
+                username = username,
+            ),
+            isAdmin = isAdmin,
+            emptyWildcardOnly = false,
+            matchHint = if (isAdmin && query.isNotEmpty()) LogQueryResolver.buildAuditMatchHint(query, AuditSearchField.Username) else null,
+            legacyManage = true,
+        )
+    }
+
+    private fun clearAuditSnapshot() {
+        auditReprojectJob?.cancel()
+        auditSnapshot = AuditSnapshot()
+        auditVersion++
+    }
+
+    private fun buildAuditQuery(cur: LogsState, isAdmin: Boolean): AuditPageQuery {
+        val (startSec, endSec) = LogQueryResolver.resolveTimeWindow(cur.timeRange, cur.customFromSec, cur.customToSec)
+        val query = cur.searchQuery.trim()
+        val canFilterUser = isAdmin && !auditForcedSelf
+        val field = LogQueryResolver.detectAuditSearchField(query, canFilterUser)
+        val searchUser = query.takeIf { it.isNotEmpty() && field == AuditSearchField.Username }
+        return AuditPageQuery(
+            filter = AuditQueryFilter(
+                startTimestamp = startSec,
+                endTimestamp = endSec,
+                category = cur.auditCategory,
+                result = cur.auditResult,
+                // 搜索框里的用户名优先于筛选面板里的用户名（服务端只能按一个用户名精确筛选）。
+                username = if (canFilterUser) searchUser ?: cur.auditUsername.takeIf { it.isNotBlank() } else null,
+                requestId = query.takeIf { it.isNotEmpty() && field == AuditSearchField.RequestId },
+            ),
+            wantAll = isAdmin,
+            matchHint = LogQueryResolver.buildAuditMatchHint(query, field),
+        )
+    }
+
+    /**
+     * 管理员先走 `/api/audit`；没有 `audit:read` 权限时服务端返回 403（`router/api-router.go:330` 的
+     * `RequirePermission(authz.AuditRead)`），这时退回 `/api/audit/self` 并记住，界面提示只显示自己的记录。
+     */
+    private suspend fun fetchAudit(q: AuditPageQuery, page: Int, pageSize: Int, filter: AuditQueryFilter = q.filter): AuditPage =
+        try {
+            fetchAuditOnce(q, page, pageSize, filter)
+        } catch (e: AuditApiMissingException) {
+            // 旧版服务端没有审计接口：本会话记住，首屏的 onError 改走 `/api/log/?type=3`。
+            session.markAuditApiMissing()
+            throw e
+        }
+
+    private suspend fun fetchAuditOnce(q: AuditPageQuery, page: Int, pageSize: Int, filter: AuditQueryFilter): AuditPage {
+        if (q.wantAll && !auditForcedSelf) {
+            try {
+                return apis.logApi.listAudit(allUsers = true, page = page, pageSize = pageSize, filter = filter)
+            } catch (e: ApiException) {
+                if (e.httpStatus != 403) throw e
+                auditForcedSelf = true
+                updateState {
+                    it.copy(
+                        auditSelfOnly = true,
+                        auditUsername = "",
+                        auditSearchField = LogQueryResolver.detectAuditSearchField(it.searchQuery, canFilterUsername = false),
+                    )
+                }
+            }
+        }
+        return apis.logApi.listAudit(allUsers = false, page = page, pageSize = pageSize, filter = filter.copy(username = null))
+    }
+
+    private fun reloadAudit(siteKey: String, isAdmin: Boolean, showSkeleton: Boolean, showRefreshIndicator: Boolean) {
+        // 列表交给审计：消费日志那边在途的首屏 / 追加作废。
+        pager.cancel()
+        val cur = _state.value
+        val pageQuery = buildAuditQuery(cur, isAdmin)
+        var fetchedFailures: Long? = null
+
+        auditPager.reload(
+            query = pageQuery,
+            showSkeleton = showSkeleton,
+            showRefreshIndicator = showRefreshIndicator,
+            hasExistingItems = !cur.isListEmpty,
+            updatePaging = { transform ->
+                updateState { it.copy(paging = transform(it.paging), isAdmin = isAdmin) }
+            },
+            fetchPage = { q, page ->
+                val filter = q.filter
+                val (pageData, failures) = coroutineScope {
+                    val pageDef = async { fetchAudit(q, page, PAGE_SIZE) }
+                    val failDef = async {
+                        when (filter.result) {
+                            AuditResult.Failure -> null
+                            AuditResult.Success -> 0L
+                            AuditResult.All -> runSuspendCatching {
+                                fetchAudit(q, 1, 1, filter.copy(result = AuditResult.Failure)).total
+                            }.getOrNull()
+                        }
+                    }
+                    pageDef.await() to failDef.await()
+                }
+                fetchedFailures = if (filter.result == AuditResult.Failure) pageData.total else failures
+                PageBatch(pageData.items, pageData.total)
+            },
+            onLoaded = { loaded ->
+                val siteStatus = container.statuses.value[siteId]
+                val startSeq = nextItemSeq
+                val (snapshot, nextSeq, sections) = withContext(Dispatchers.Default) {
+                    val (keyed, seq) = AuditSectionPresenter.index(loaded.items, startSeq)
+                    val snap = AuditSnapshot(entries = keyed, entryByKey = keyed.toMap())
+                    Triple(snap, seq, AuditSectionPresenter.merge(emptyList(), keyed, siteStatus))
+                }
+                auditReprojectJob?.cancel()
+                auditSnapshot = snapshot
+                auditVersion++
+                nextItemSeq = nextSeq
+                auditPresentedStatus = siteStatus
+                // 消费日志的快照不再展示，详情索引一并释放。
+                reprojectJob?.cancel()
+                rawSnapshot = RawLogSnapshot(version = ++rawVersion)
+                _state.update { st ->
+                    st.copy(
+                        paging = loaded.paging,
+                        loadedSiteId = siteKey,
+                        showingAudit = true,
+                        auditSections = sections,
+                        auditFailureCount = fetchedFailures,
+                        sections = emptyList(),
+                        sectionsVersion = rawSnapshot.version,
+                        resultMatchHint = loaded.query.matchHint,
+                    )
+                }
+                val latestStatus = container.statuses.value[siteId]
+                if (latestStatus != siteStatus) scheduleAuditReproject(latestStatus)
+            },
+            onError = { msg, sk ->
+                if (session.auditApiMissing && _state.value.auditMode) {
+                    // 不是错误：服务端是旧版，改用普通日志接口重新加载「管理」。
+                    enterLegacyManage(showSkeleton = sk)
+                    return@reload
+                }
+                _state.update {
+                    it.copy(
+                        paging = it.paging.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            error = if (sk || it.isListEmpty) msg else it.paging.error,
+                        ),
+                        message = if (!sk && !it.isListEmpty) UiMessage(msg) else null,
+                    )
+                }
+            },
+            fallbackError = "加载审计日志失败",
+            onCommitted = {
+                // 这次按用户名筛选，但途中发现没有全站权限、退回了只看自己：按新的身份重新解析一次查询。
+                if (pageQuery.filter.username != null && auditForcedSelf) reload(showSkeleton = false)
+            },
+        )
+    }
+
+    private fun loadNextAuditPage(retry: Boolean) {
+        auditPager.loadMore(
+            paging = _state.value.paging,
+            retry = retry,
+            updatePaging = { transform -> _state.update { it.copy(paging = transform(it.paging)) } },
+            fetchPage = { q, page ->
+                // 用首屏那次查询（含当时解析的时间窗）。
+                val pageData = fetchAudit(q, page, PAGE_SIZE)
+                PageBatch(pageData.items, pageData.total)
+            },
+            onAppended = { loaded ->
+                val baseSnapshot = auditSnapshot
+                val baseVersion = auditVersion
+                val baseSections = _state.value.auditSections
+                val baseStatus = auditPresentedStatus
+                val siteStatus = container.statuses.value[siteId]
+                val startSeq = nextItemSeq
+                val (keyed, seq, merged) = withContext(Dispatchers.Default) {
+                    val (k, s) = AuditSectionPresenter.index(loaded.items, startSeq)
+                    val secs = if (baseStatus == siteStatus) {
+                        AuditSectionPresenter.merge(baseSections, k, siteStatus)
+                    } else {
+                        AuditSectionPresenter.merge(emptyList(), baseSnapshot.entries + k, siteStatus)
+                    }
+                    Triple(k, s, secs)
+                }
+                // 期间快照被新一轮加载替换：丢弃这次过期追加。
+                if (auditVersion != baseVersion) return@loadMore
+                auditReprojectJob?.cancel()
+                auditSnapshot = AuditSnapshot(
+                    entries = baseSnapshot.entries + keyed,
+                    entryByKey = baseSnapshot.entryByKey + keyed,
+                )
+                auditVersion++
+                nextItemSeq = seq
+                auditPresentedStatus = siteStatus
+                _state.update { it.copy(paging = loaded.paging, auditSections = merged) }
+                val latestStatus = container.statuses.value[siteId]
+                if (latestStatus != siteStatus) scheduleAuditReproject(latestStatus)
+            },
+            fallbackError = "加载更多审计日志失败",
         )
     }
 

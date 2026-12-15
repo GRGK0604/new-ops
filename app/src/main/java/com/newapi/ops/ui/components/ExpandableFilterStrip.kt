@@ -5,14 +5,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,10 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -60,6 +62,7 @@ import com.newapi.ops.ui.theme.EaseEmphasized
 import com.newapi.ops.ui.theme.EaseExit
 import com.newapi.ops.ui.theme.EaseStandard
 import com.newapi.ops.ui.theme.Motion
+import com.newapi.ops.ui.theme.rememberIsReducedMotion
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -156,6 +159,7 @@ private class FexpChoreography(initialExpanded: Boolean) {
 }
 
 private const val ID_FEXP_BTN = "fexp_btn"
+private const val ID_FEXP_SEP = "fexp_sep"
 private const val ID_FEXP_REST = "fexp_rest"
 private const val ID_FEXP_OPTS = "fexp_opts"
 
@@ -174,10 +178,17 @@ private const val ID_FEXP_OPTS = "fexp_opts"
  * back, restores the scroll position the row had when it opened, and only then updates the trigger to the newly
  * picked value.
  *
+ * In the floating capsule the first level (trigger + a [FilterPillGroup] in [restContent]) is laid out again so it
+ * fills the capsule with larger text ([fitCapsuleRow]); the separator folds away. The layout changes once at each end
+ * of the fly-up and the transition in between is drawn by graphics layers only (see [FitMorph]), so nothing is
+ * re-measured per frame. Other content in [restContent] is not refitted; put a single [FilterPillGroup] there.
+ *
  * [trailingContent] (optional) sits at the far right of the strip's full width, vertically centred on the chips,
  * and the chip row scrolls within whatever space is left. It makes way whenever the options are open or the top bar
- * collapses into the floating capsule (t1 fade-out, then its space is released) and comes back with a t2 fade-in
- * after t1, in step with the rest filters. Without it the strip lays out exactly as before.
+ * collapses into the floating capsule (t1 fade-out, its space handed back as it fades) and comes back with a t2 fade-in
+ * after t1, once the options have closed and the bar has fully expanded. Without it the strip lays out exactly as before.
+ *
+ * Keep [trailingContent] declared before [restContent]: call sites pass the rest filters as the trailing lambda.
  */
 @Composable
 fun ExpandableFilterStrip(
@@ -198,6 +209,9 @@ fun ExpandableFilterStrip(
     val scrollState = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
     val floating = LocalFilterFloating.current
+    val compact = LocalFilterCompact.current
+    val capsuleContentWidth = LocalCapsuleContentWidth.current
+    val reducedMotion = rememberIsReducedMotion()
 
     val scrollBeforeExpand = remember { IntArray(1) }
     LaunchedEffect(expanded) {
@@ -236,6 +250,59 @@ fun ExpandableFilterStrip(
     val targetBtnWidthPx = remember(targetLabel, density, chromeWidthPx) {
         val textW = textMeasurer.measure(text = targetLabel, style = ChipLabelStyle, maxLines = 1).size.width
         textW.toFloat().coerceAtMost(labelMaxPx) + chromeWidthPx
+    }
+
+    // First level (trigger + rest pills) in the floating capsule: one fit, computed from the capsule width and the
+    // text blocks, that makes them fill the capsule with larger text (see [fitCapsuleRow]). The layout switches to it
+    // once when the bar starts collapsing and back once it has fully expanded; in between only graphics layers and
+    // draw calls move, in step with the fly-up (t3 EaseEmphasized). The expanded options are not touched.
+    val leadPx = with(density) { FilterBarTokens.ChipLeadingPad.toPx() }
+    val trailPx = with(density) { FilterBarTokens.ChipTrailingIconPad.toPx() }
+    val baseFit = remember(density) {
+        with(density) {
+            CapsuleFit(
+                textScale = 1f,
+                // The trigger's leading padding, and also the side padding of FilterPillGroup options (both 12dp).
+                padPx = FilterBarTokens.ChipLeadingPad.toPx(),
+                // [FilterSeparator] (1dp line + 2dp margin on each side) and the 2dp gap after it.
+                separatorPx = (2 * 2.dp.roundToPx() + 1.dp.roundToPx() + 2.dp.roundToPx()).toFloat(),
+            )
+        }
+    }
+    val fitMetrics = remember(density) {
+        with(density) {
+            CapsuleFitMetrics(
+                triggerTrailPx = FilterBarTokens.ChipTrailingIconPad.toPx(),
+                gapPx = 2.dp.toPx(),
+                padMinPx = CapsulePadMin.toPx(),
+                padPreferredPx = CapsulePadPreferred.toPx(),
+                padMaxPx = CapsulePadMax.toPx(),
+                maxTextScale = 1f / FloatingChipScale,
+            )
+        }
+    }
+    val firstLevel = remember(baseFit) { CapsuleFirstLevel(FitMorph(baseFit)) }
+    val morph = firstLevel.morph
+    val pillBlocks = if (restContent == null) emptyList() else firstLevel.pillBlocks
+    val capsuleFit = if (pillBlocks == null) {
+        null
+    } else {
+        // Integer rounding of each pill and the trigger can add up to ~1px each: keep that much in hand so a
+        // capsule that is exactly filled never turns scrollable by a pixel.
+        val slackPx = 2f * (pillBlocks.size + 1)
+        fitCapsuleRow(
+            availablePx = capsuleContentWidth - slackPx,
+            triggerBlockPx = targetBtnWidthPx - leadPx - trailPx,
+            pillBlocksPx = pillBlocks,
+            metrics = fitMetrics,
+        )
+    }
+    val targetFit = if (compact && capsuleFit != null) capsuleFit else baseFit
+    val blocksKnown = pillBlocks != null
+    LaunchedEffect(targetFit, reducedMotion, blocksKnown) {
+        // The first fit made from measured text lands directly (the page may open with the bar already collapsed).
+        morph.morphTo(targetFit, baseFit, animate = !reducedMotion && morph.primed)
+        if (blocksKnown) morph.primed = true
     }
 
     var displayedLabel by remember { mutableStateOf(targetLabel) }
@@ -317,7 +384,6 @@ fun ExpandableFilterStrip(
     val clipExtraPx = with(density) { 4.dp.toPx() }
     val clipRadiusPx = with(density) { (FilterBarTokens.ChipHeight / 2).toPx() }
     val clipPath = remember { Path() }
-    val labelEndPad = FilterBarTokens.ChipIconGap + FilterBarTokens.ChipTrailingIconSize + FilterBarTokens.ChipTrailingIconPad
 
     val chipRow: @Composable (Modifier) -> Unit = { rowModifier ->
         FilterChipRow(
@@ -327,70 +393,54 @@ fun ExpandableFilterStrip(
             Layout(
                 content = {
                     // 1. Trigger button `.fexp-btn`
-                    Box(
-                        modifier = Modifier
-                            .layoutId(ID_FEXP_BTN)
-                            .height(FilterBarTokens.ChipHeight)
-                            .clip(RoundedCornerShape(FilterBarTokens.ChipHeight / 2))
-                            .background(triggerBg)
-                            .clickable(onClick = onToggleExpand)
-                            .clearAndSetSemantics {
-                                contentDescription = targetLabel
-                                stateDescription = if (expanded) "已展开" else "已收起"
-                                role = Role.Button
-                                onClick { onToggleExpand(); true }
-                            },
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Text(
-                            text = displayedLabel,
-                            color = triggerFg,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            style = ChipLabelStyle,
-                            modifier = Modifier
-                                .padding(start = FilterBarTokens.ChipLeadingPad, end = labelEndPad)
-                                .graphicsLayer { alpha = labelAlpha.value },
-                        )
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = triggerFg,
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = FilterBarTokens.ChipTrailingIconPad)
-                                .size(FilterBarTokens.ChipTrailingIconSize)
-                                .graphicsLayer { rotationZ = chevronRotation },
-                        )
-                    }
+                    FexpTrigger(
+                        label = displayedLabel,
+                        labelAlpha = { labelAlpha.value },
+                        contentDescription = targetLabel,
+                        expanded = expanded,
+                        background = triggerBg,
+                        foreground = triggerFg,
+                        chevronRotation = { chevronRotation },
+                        baseWidthPx = { btnWidthAnim.value },
+                        leadPx = leadPx,
+                        trailPx = trailPx,
+                        morph = morph,
+                        onToggle = onToggleExpand,
+                        modifier = Modifier.layoutId(ID_FEXP_BTN),
+                    )
 
-                    // 2. Trailing rest filters `.fexp-rest` (none when the strip is the only filter, e.g. the home range).
-                    if (restContent != null) Row(
-                        modifier = Modifier
-                            .layoutId(ID_FEXP_REST)
-                            .height(FilterBarTokens.ChipHeight)
-                            .then(
-                                if (expanded) {
-                                    Modifier.pointerInput(Unit) {
-                                        awaitPointerEventScope {
-                                            while (true) {
-                                                val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                                ev.changes.forEach { it.consume() }
+                    // 2. Trailing rest filters `.fexp-rest` (none when the strip is the only filter, e.g. the home range),
+                    // after a separator that folds away in the floating capsule.
+                    if (restContent != null) {
+                        FilterSeparator(modifier = Modifier.layoutId(ID_FEXP_SEP))
+                        Row(
+                            modifier = Modifier
+                                .layoutId(ID_FEXP_REST)
+                                .height(FilterBarTokens.ChipHeight)
+                                .then(
+                                    if (expanded) {
+                                        Modifier.pointerInput(Unit) {
+                                            awaitPointerEventScope {
+                                                while (true) {
+                                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                                    ev.changes.forEach { it.consume() }
+                                                }
                                             }
                                         }
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // Keyed on `floating` only: opening / closing the strip must not re-run the scroll-into-view.
-                        CompositionLocalProvider(LocalFilterFloating provides floating) {
-                            FilterSeparator()
-                            restContent()
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // Keyed on `floating` only: opening / closing the strip must not re-run the scroll-into-view.
+                            CompositionLocalProvider(
+                                LocalFilterFloating provides floating,
+                                LocalCapsuleFirstLevel provides firstLevel,
+                            ) {
+                                restContent()
+                            }
                         }
                     }
 
@@ -455,11 +505,21 @@ fun ExpandableFilterStrip(
                 val chipH = FilterBarTokens.ChipHeight.roundToPx()
                 val gap2 = 2.dp.roundToPx()
                 val gap6 = 6.dp.roundToPx()
-                val btnW = btnWidthAnim.value.roundToInt().coerceAtLeast(36.dp.roundToPx())
+                val minBtnW = MinTriggerWidth.roundToPx()
+                val triggerWidth = { fit: CapsuleFit ->
+                    fitTriggerWidth(btnWidthAnim.value, leadPx, trailPx, fit).coerceAtLeast(minBtnW)
+                }
+                val separatorWidth = { fit: CapsuleFit -> fit.separatorPx.roundToInt() }
+                // Laid out with the morph's layout fit (switches once per transition). Where things are drawn follows
+                // the morph progress through the layers below, without measuring again.
+                val layoutFit = morph.layoutFit
+                val btnW = triggerWidth(layoutFit)
+                val restX = btnW + gap2 + separatorWidth(layoutFit)
 
                 val btnPlaceable = measurables.first { it.layoutId == ID_FEXP_BTN }
                     .measure(Constraints.fixed(btnW, chipH))
                 val unbounded = Constraints(minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0, maxHeight = chipH)
+                val sepPlaceable = measurables.firstOrNull { it.layoutId == ID_FEXP_SEP }?.measure(unbounded)
                 val restPlaceable = measurables.firstOrNull { it.layoutId == ID_FEXP_REST }?.measure(unbounded)
                 val optsPlaceable = measurables.first { it.layoutId == ID_FEXP_OPTS }.measure(unbounded)
 
@@ -468,7 +528,7 @@ fun ExpandableFilterStrip(
                 val showOpts = expanded || clip > 0.002f
                 val showRest = !expanded || restA > 0.002f
 
-                val restEnd = if (restPlaceable != null) btnW + gap2 + restPlaceable.width else btnW
+                val restEnd = if (restPlaceable != null) restX + restPlaceable.width else btnW
                 val optsEnd = btnW + gap6 + optsPlaceable.width
                 val totalW = when {
                     expanded -> maxOf(optsEnd, if (showRest) restEnd else btnW)
@@ -478,14 +538,25 @@ fun ExpandableFilterStrip(
 
                 layout(totalW, chipH) {
                     btnPlaceable.placeRelative(0, 0)
+                    if (showRest && sepPlaceable != null) {
+                        val fullSeparator = separatorWidth(baseFit).toFloat()
+                        sepPlaceable.placeRelativeWithLayer(btnW + gap2, 0) {
+                            val shown = if (fullSeparator > 0f) morph.visual(separatorWidth) / fullSeparator else 0f
+                            alpha = restA * shown.coerceIn(0f, 1f)
+                            translationX = restShiftPx * choreography.restTxFrac() + morph.offset(triggerWidth)
+                        }
+                    }
                     if (showRest && restPlaceable != null) {
-                        restPlaceable.placeRelativeWithLayer(btnW + gap2, 0) {
+                        restPlaceable.placeRelativeWithLayer(restX, 0) {
                             alpha = restA
-                            translationX = restShiftPx * choreography.restTxFrac()
+                            translationX = restShiftPx * choreography.restTxFrac() +
+                                morph.offset(triggerWidth) + morph.offset(separatorWidth)
                         }
                     }
                     if (showOpts) {
-                        optsPlaceable.placeRelative(btnW + gap6, 0)
+                        optsPlaceable.placeRelativeWithLayer(btnW + gap6, 0) {
+                            translationX = morph.offset(triggerWidth)
+                        }
                     }
                 }
             }
@@ -497,10 +568,131 @@ fun ExpandableFilterStrip(
     } else {
         StripWithTrailing(
             expanded = expanded,
+            // Still laid out for the capsule: the bar is on its way back and the row is narrower than it will be.
+            inCapsule = morph.layoutFit != baseFit,
             chipRow = chipRow,
             trailingContent = trailingContent,
             modifier = modifier,
         )
+    }
+}
+
+/** Narrowest the trigger button gets in the full-width strip. */
+private val MinTriggerWidth = 36.dp
+
+/**
+ * Side padding of the first-level pills (and the trigger's leading padding) in the floating capsule, in the strip's
+ * own units (before the capsule's 0.86 scale): preferred, and how far [fitCapsuleRow] may go either way to fill it.
+ */
+private val CapsulePadMin = 6.dp
+private val CapsulePadPreferred = 8.dp
+private val CapsulePadMax = 14.dp
+
+/**
+ * Trigger button `.fexp-btn`: label (fades on change), chevron (rotates when open) and its pill background.
+ *
+ * Laid out at the width the strip gives it (the morph's layout fit); the label is always measured at its
+ * full-width-strip size, so it ellipsizes exactly as before. In the floating capsule the label and chevron are scaled
+ * up and moved by graphics layers, and the background is drawn at the on-screen width, both following the morph
+ * progress, so nothing here is re-measured while the bar collapses or expands.
+ */
+@Composable
+private fun FexpTrigger(
+    label: String,
+    labelAlpha: () -> Float,
+    contentDescription: String,
+    expanded: Boolean,
+    background: Color,
+    foreground: Color,
+    chevronRotation: () -> Float,
+    baseWidthPx: () -> Float,
+    leadPx: Float,
+    trailPx: Float,
+    morph: FitMorph,
+    onToggle: () -> Unit,
+    modifier: Modifier,
+) {
+    val minWidthPx = with(LocalDensity.current) { MinTriggerWidth.roundToPx() }
+    val width = { fit: CapsuleFit -> fitTriggerWidth(baseWidthPx(), leadPx, trailPx, fit).coerceAtLeast(minWidthPx) }
+    val labelLeft = { fit: CapsuleFit -> fit.padPx.roundToInt() }
+    val textScale = { lerp(morph.from.textScale, morph.to.textScale, morph.progress) }
+    Layout(
+        content = {
+            // Touch target and ripple: the laid-out button.
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(FilterBarTokens.ChipHeight / 2))
+                    .clickable(onClick = onToggle),
+            )
+            Text(
+                text = label,
+                color = foreground,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                style = ChipLabelStyle,
+                modifier = Modifier.graphicsLayer {
+                    alpha = labelAlpha()
+                    translationX = morph.offset(labelLeft)
+                    val scale = textScale()
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                },
+            )
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = foreground,
+                modifier = Modifier
+                    .graphicsLayer {
+                        // Kept against the button's on-screen right edge.
+                        translationX = morph.offset(width)
+                        val scale = textScale()
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(1f, 0.5f)
+                    }
+                    .size(FilterBarTokens.ChipTrailingIconSize)
+                    .graphicsLayer { rotationZ = chevronRotation() },
+            )
+        },
+        modifier = modifier
+            .drawBehind {
+                if (background.alpha <= 0f) return@drawBehind
+                drawRoundRect(
+                    color = background,
+                    size = Size(morph.visual(width), size.height),
+                    cornerRadius = CornerRadius(size.height / 2f),
+                )
+            }
+            .clearAndSetSemantics {
+                this.contentDescription = contentDescription
+                stateDescription = if (expanded) "已展开" else "已收起"
+                role = Role.Button
+                onClick { onToggle(); true }
+            },
+    ) { measurables, constraints ->
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val baseW = baseWidthPx().roundToInt().coerceAtLeast(minWidthPx)
+        val labelEndPad = FilterBarTokens.ChipIconGap + FilterBarTokens.ChipTrailingIconSize + FilterBarTokens.ChipTrailingIconPad
+        val touch = measurables[0].measure(Constraints.fixed(w, h))
+        val text = measurables[1].measure(
+            Constraints(
+                maxWidth = (baseW - FilterBarTokens.ChipLeadingPad.roundToPx() - labelEndPad.roundToPx()).coerceAtLeast(0),
+                maxHeight = h,
+            ),
+        )
+        val icon = measurables[2].measure(Constraints(maxWidth = w, maxHeight = h))
+        layout(w, h) {
+            touch.place(0, 0)
+            text.placeRelative(labelLeft(morph.layoutFit), ((h - text.height) / 2f).roundToInt())
+            icon.placeRelative(
+                w - FilterBarTokens.ChipTrailingIconPad.roundToPx() - icon.width,
+                ((h - icon.height) / 2f).roundToInt(),
+            )
+        }
     }
 }
 
@@ -513,11 +705,14 @@ private val TrailingEndPad = 20.dp
 @Composable
 private fun StripWithTrailing(
     expanded: Boolean,
+    inCapsule: Boolean,
     chipRow: @Composable (Modifier) -> Unit,
     trailingContent: @Composable () -> Unit,
     modifier: Modifier,
 ) {
-    val shown = !expanded && !LocalFilterCompact.current
+    // Comes back only once the bar has fully expanded again: taking its space while the row is still capsule-narrow
+    // would clip the rightmost filters during the flight.
+    val shown = !expanded && !LocalFilterCompact.current && !inCapsule
     val alpha = remember { Animatable(if (shown) 1f else 0f) }
     LaunchedEffect(shown) {
         alpha.animateTo(
@@ -544,11 +739,11 @@ private fun StripWithTrailing(
                 maxHeight = chipH,
             ),
         )
-        // Only alpha is read here (layout phase): the space is held while the slot is visible or fading, and handed
-        // to the chip row once it has faded out, so the options never get squeezed by it.
+        // Only alpha is read here (layout phase): the slot takes its space in step with its fade, so the chip row
+        // edge slides instead of jumping when the slot goes or comes back.
         val a = alpha.value
         val visible = a > 0.001f && trailing.width > 0
-        val reserved = if ((shown || visible) && trailing.width > 0) trailing.width + endPad else 0
+        val reserved = if (trailing.width > 0) ((trailing.width + endPad) * a).roundToInt() else 0
         val rowMax = if (bounded) (constraints.maxWidth - reserved).coerceAtLeast(0) else Constraints.Infinity
         val row = measurables.first { it.layoutId == ID_STRIP_ROW }
             .measure(constraints.copy(minWidth = 0, maxWidth = rowMax))

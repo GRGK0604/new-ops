@@ -266,6 +266,7 @@ fun TokenFormScreen(
                         error = uiState.nameError,
                         focusRequester = nameFocus,
                         bringIntoView = nameTarget,
+                        keepInViewWhileEditing = true,
                     )
 
                     Column(modifier = Modifier.bringIntoViewRequester(quotaTarget)) {
@@ -307,6 +308,7 @@ fun TokenFormScreen(
                                     keyboardType = if (isTokens) KeyboardType.Number else KeyboardType.Decimal,
                                 ),
                                 focusRequester = quotaFocus,
+                                keepInViewWhileEditing = true,
                                 modifier = Modifier.padding(top = 8.dp),
                             )
                         }

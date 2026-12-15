@@ -13,6 +13,9 @@ import java.util.Locale
 enum class BucketUnit(val caption: String) {
     Hour("按小时"),
     Day("按天"),
+
+    /** 从时间窗第一天起每 3 天一根：「90 天」正好 30 根整段，柱数与「30 天」相同，没有残缺的首段。 */
+    ThreeDays("每 3 天"),
     Week("按周"),
     Month("按月"),
 }
@@ -20,12 +23,11 @@ enum class BucketUnit(val caption: String) {
 /**
  * 概览页的一次统计时间窗（两端都含，Unix 秒）。
  *
- * 服务端的 `QuotaData` 只有「整点小时」一级（`created_at` 是该小时的起点），所以除「1 小时」外，
- * 时间窗的起点都对齐到整点 / 零点，终点是「现在」或某个小时的最后一秒：这样按小时数据算出的
- * Tokens、趋势与模型占比，和按日志精确统计的消耗、请求数，覆盖的是同一段时间。
+ * 服务端的 `QuotaData` 只有「整点小时」一级（`created_at` 是该小时的起点），所以时间窗的起点
+ * 都对齐到整点 / 零点，终点是「现在」或某个小时的最后一秒，消耗、请求数、Tokens、
+ * 趋势与模型占比全部从同一份按小时预聚合数据算出。概览页因此不提供「1 小时」。
  *
- * @property unit 趋势图粒度；null 表示这个时间窗不能用小时数据准确拆分（只有「1 小时」），
- *   这时 Tokens、趋势与模型占比都不显示。
+ * @property unit 趋势图粒度。
  * @property bucketStarts 每根柱子的起点（升序，第一根等于 [startSec]）。
  */
 data class UsageWindow(
@@ -33,7 +35,7 @@ data class UsageWindow(
     val startSec: Long,
     val endSec: Long,
     val endsNow: Boolean,
-    val unit: BucketUnit?,
+    val unit: BucketUnit,
     val bucketStarts: List<Long>,
 )
 
@@ -65,7 +67,8 @@ object UsageWindowResolver {
     ): UsageWindow {
         val today = Instant.ofEpochSecond(nowSec).atZone(zone).toLocalDate()
         return when (range) {
-            TimeRange.OneHour -> build(range, nowSec - HourSec, nowSec, endsNow = true, unit = null, zone = zone)
+            // 概览页的选项里没有「1 小时」（见 [TimeRange.HomePresets]）；万一传进来按默认「1 天」处理。
+            TimeRange.OneHour -> resolve(TimeRange.OneDay, null, null, nowSec, zone)
             TimeRange.OneDay -> {
                 // 24 根小时柱：当前（进行中的）小时 + 之前 23 个整点小时。
                 val start = floorHour(nowSec) - 23 * HourSec
@@ -78,6 +81,11 @@ object UsageWindowResolver {
             TimeRange.ThirtyDays -> {
                 val start = today.minusDays(29).atStartOfDay(zone).toEpochSecond()
                 build(range, start, nowSec, endsNow = true, unit = BucketUnit.Day, zone = zone)
+            }
+            TimeRange.NinetyDays -> {
+                // 今天往前 89 天的零点起，30 根「每 3 天」柱，最后一根是含今天在内的 3 天。
+                val start = today.minusDays(89).atStartOfDay(zone).toEpochSecond()
+                build(range, start, nowSec, endsNow = true, unit = BucketUnit.ThreeDays, zone = zone)
             }
             TimeRange.Custom -> {
                 val (from, to) = if (customFromSec != null && customToSec != null) {
@@ -106,6 +114,7 @@ object UsageWindowResolver {
         }
         val startDate = Instant.ofEpochSecond(startSec).atZone(zone).toLocalDate()
         val endDate = Instant.ofEpochSecond(endSec).atZone(zone).toLocalDate()
+        // 「每 3 天」从时间窗第一天起算，其余按日历（周一 / 每月 1 日）对齐。
         val firstPeriod = when (unit) {
             BucketUnit.Week -> startDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
             BucketUnit.Month -> startDate.withDayOfMonth(1)
@@ -116,6 +125,7 @@ object UsageWindowResolver {
         while (!period.isAfter(endDate)) {
             starts.add(maxOf(startSec, period.atStartOfDay(zone).toEpochSecond()))
             period = when (unit) {
+                BucketUnit.ThreeDays -> period.plusDays(3)
                 BucketUnit.Week -> period.plusWeeks(1)
                 BucketUnit.Month -> period.plusMonths(1)
                 else -> period.plusDays(1)
@@ -129,7 +139,7 @@ object UsageWindowResolver {
         start: Long,
         end: Long,
         endsNow: Boolean,
-        unit: BucketUnit?,
+        unit: BucketUnit,
         zone: ZoneId,
     ): UsageWindow =
         UsageWindow(
@@ -138,7 +148,7 @@ object UsageWindowResolver {
             endSec = end,
             endsNow = endsNow,
             unit = unit,
-            bucketStarts = if (unit == null) emptyList() else bucketStarts(start, end, unit, zone),
+            bucketStarts = bucketStarts(start, end, unit, zone),
         )
 
     /**

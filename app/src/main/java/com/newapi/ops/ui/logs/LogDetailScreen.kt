@@ -130,6 +130,10 @@ fun LogDetailScreen(
         }
 
         val other = remember(log.other) { log.parsedOther }
+        // 管理 / 登录记录：标题写做了什么，没有消耗可看，操作者与对象放进来源信息（见 [ManageLogFormat]）。
+        val manage = remember(log, isAdmin, siteStatus) { ManageLogFormat.present(log, isAdmin, siteStatus) }
+        val headerTitle = manage?.title ?: log.modelName.ifBlank { log.typeLabel }
+        val noteText = if (manage != null) manage.note else log.content.takeIf { it.isNotBlank() }
         val statusLevel = when (log.type) {
             LogType.Error.code -> StatusLevel.Crit
             LogType.Consume.code -> StatusLevel.Good
@@ -143,7 +147,8 @@ fun LogDetailScreen(
             else -> log.typeLabel
         }
         val subtitle = remember(log.createdAt, stateLabel) { "$stateLabel · ${formatDateTimeSeconds(log.createdAt)}" }
-        val usageRows = remember(log, other, siteStatus) {
+        val usageRows = remember(log, other, siteStatus, manage) {
+            if (manage != null) return@remember emptyList<Pair<String, String>>()
             buildList {
                 add("消耗" to if (log.isError) "未扣费" else formatLogQuota(log.quota, siteStatus, highPrecision = true))
                 if (log.isConsume || log.promptTokens > 0L || log.completionTokens > 0L) {
@@ -165,11 +170,12 @@ fun LogDetailScreen(
                 if (log.upstreamRequestId.isNotBlank()) add(CopyableId("上游请求 ID", "上游 Request ID", log.upstreamRequestId))
             }
         }
-        val metaRows = remember(log, isAdmin) {
+        val metaRows = remember(log, isAdmin, manage) {
             buildList {
+                manage?.let { addAll(it.detailRows) }
                 if (log.tokenName.isNotBlank()) add("令牌" to log.tokenName)
                 if (log.group.isNotBlank()) add("分组" to log.group)
-                if (isAdmin && log.username.isNotBlank()) add("用户" to log.username)
+                if (manage == null && isAdmin && log.username.isNotBlank()) add("用户" to log.username)
                 if (log.ip.isNotBlank()) add("来源 IP" to log.ip)
             }
         }
@@ -188,7 +194,7 @@ fun LogDetailScreen(
                         .fillMaxWidth()
                         .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 24.dp)
                         .clearAndSetSemantics {
-                            contentDescription = listOfNotNull(log.modelName.ifBlank { log.typeLabel }, streamLabel, subtitle)
+                            contentDescription = listOfNotNull(headerTitle, streamLabel, subtitle)
                                 .joinToString("，")
                         },
                 ) {
@@ -198,7 +204,7 @@ fun LogDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = log.modelName.ifBlank { log.typeLabel },
+                            text = headerTitle,
                             color = colors.ink,
                             style = if (log.modelName.isNotBlank()) LogTitleMonoStyle else DetailTitleStyle,
                             modifier = Modifier.weight(1f).alignByBaseline(),
@@ -218,11 +224,11 @@ fun LogDetailScreen(
                 }
             }
 
-            if (log.content.isNotBlank()) {
+            if (noteText != null) {
                 item(key = "content_box", contentType = "note") {
                     SelectionContainer {
                         NoteBox(
-                            text = log.content,
+                            text = noteText,
                             icon = if (log.isError) Icons.Outlined.ErrorOutline else Icons.Outlined.Info,
                             critical = log.isError,
                             modifier = Modifier.padding(bottom = 16.dp),
@@ -231,8 +237,10 @@ fun LogDetailScreen(
                 }
             }
 
-            item(key = "usage_metrics", contentType = "details") {
-                DetailKeyValueList(rows = usageRows, modifier = Modifier.padding(bottom = 28.dp))
+            if (usageRows.isNotEmpty()) {
+                item(key = "usage_metrics", contentType = "details") {
+                    DetailKeyValueList(rows = usageRows, modifier = Modifier.padding(bottom = 28.dp))
+                }
             }
 
             if (pricingRows.isNotEmpty()) {

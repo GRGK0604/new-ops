@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import com.newapi.ops.ui.components.AdvancedSection
 import com.newapi.ops.ui.components.FieldLabel
 import com.newapi.ops.ui.components.FormTextField
+import com.newapi.ops.ui.components.keepInViewWhileEditing
 import com.newapi.ops.ui.components.PillButton
 import com.newapi.ops.ui.components.PillTextField
 import com.newapi.ops.ui.components.SelectField
@@ -405,6 +406,7 @@ private fun ChannelBasicsSection(
         error = state.errors.name,
         focusRequester = targets.nameFocus,
         bringIntoView = targets.name,
+        keepInViewWhileEditing = true,
     )
 
     FormTextField(
@@ -418,6 +420,7 @@ private fun ChannelBasicsSection(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         focusRequester = targets.baseUrlFocus,
         bringIntoView = targets.baseUrl,
+        keepInViewWhileEditing = true,
     )
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -515,25 +518,28 @@ private fun ChannelModelsSection(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PillTextField(
-                value = state.modelInput,
-                onValueChange = onModelInputChange,
-                placeholder = "模型名",
-                mono = true,
-                isError = state.errors.models != null,
-                focusRequester = targets.modelsFocus,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onAddModelsFromInput() }),
-                modifier = Modifier.weight(1f),
-            )
-            PillButton(text = "添加", onClick = onAddModelsFromInput)
+        // 输入框、「添加」与下方错误提示作为一组：聚焦时一起滚到键盘和保存栏上方。
+        Column(modifier = Modifier.fillMaxWidth().keepInViewWhileEditing()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PillTextField(
+                    value = state.modelInput,
+                    onValueChange = onModelInputChange,
+                    placeholder = "模型名",
+                    mono = true,
+                    isError = state.errors.models != null,
+                    focusRequester = targets.modelsFocus,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onAddModelsFromInput() }),
+                    modifier = Modifier.weight(1f),
+                )
+                PillButton(text = "添加", onClick = onAddModelsFromInput)
+            }
+            FormNote(text = state.errors.models, isError = true)
         }
-        FormNote(text = state.errors.models, isError = true)
     }
 }
 
@@ -636,6 +642,7 @@ private fun ChannelAdvancedSection(
             error = state.errors.testModel,
             focusRequester = targets.testModelFocus,
             bringIntoView = targets.testModel,
+            keepInViewWhileEditing = true,
         )
         Spacer(Modifier.height(10.dp))
         ToggleRow(
@@ -653,6 +660,7 @@ private fun ChannelAdvancedSection(
             error = state.errors.tag,
             focusRequester = targets.tagFocus,
             bringIntoView = targets.tag,
+            keepInViewWhileEditing = true,
         )
         Spacer(Modifier.height(18.dp))
         FormTextField(

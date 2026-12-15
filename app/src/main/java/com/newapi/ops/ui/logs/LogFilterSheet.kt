@@ -64,7 +64,7 @@ internal fun LogFilterSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LogType.entries.forEach { t ->
+                    LogType.SheetOptions.forEach { t ->
                         SelectableChip(
                             label = t.label,
                             selected = pickedType == t,

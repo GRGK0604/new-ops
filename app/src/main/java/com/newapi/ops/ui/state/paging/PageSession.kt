@@ -132,6 +132,21 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * 另一个分页会话接管同一个列表时调用：取消在途的首屏与追加，旧回调不再提交；
+     * 已展示的游标一并作废（列表上的内容已不归这个会话管），之后不能再追加，只能重新 [reload]。
+     */
+    fun cancel() {
+        generation++
+        loadJob?.cancel()
+        appendJob?.cancel()
+        loadJob = null
+        appendJob = null
+        firstPageGen = null
+        shown = null
+        requested = null
+    }
+
     fun loadMore(
         paging: PagingState,
         retry: Boolean = false,

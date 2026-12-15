@@ -1,6 +1,5 @@
 package com.newapi.ops.data
 
-import com.newapi.ops.data.model.LogCountPage
 import com.newapi.ops.data.model.LogStat
 import com.newapi.ops.data.model.QuotaData
 
@@ -54,25 +53,5 @@ class DashboardApi(private val client: ApiClient) {
                 }
             },
         ) ?: LogStat()
-    }
-
-    suspend fun getLogCount(
-        isAdmin: Boolean,
-        type: Int,
-        startTimestamp: Long,
-        endTimestamp: Long,
-    ): Long {
-        val path = if (isAdmin) "/api/log/" else "/api/log/self"
-        val page = client.get<LogCountPage?>(
-            path = path,
-            query = mapOf(
-                "p" to "1",
-                "page_size" to "1",
-                "type" to type.toString(),
-                "start_timestamp" to startTimestamp.toString(),
-                "end_timestamp" to endTimestamp.toString(),
-            ),
-        )
-        return page?.total ?: 0L
     }
 }

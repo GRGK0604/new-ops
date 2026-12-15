@@ -61,6 +61,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
+import com.newapi.ops.data.model.AuditCategory
+import com.newapi.ops.data.model.AuditResult
 import com.newapi.ops.data.model.LogStat
 import com.newapi.ops.data.model.LogType
 import com.newapi.ops.data.model.SiteStatus
@@ -101,6 +103,7 @@ fun LogsScreen(
     onOpenDrawer: () -> Unit,
     onBlockDrawerGesture: (Boolean) -> Unit,
     onOpenDetail: (String) -> Unit,
+    onOpenAuditDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
     showSnackbarHost: Boolean = true,
 ) {
@@ -121,6 +124,7 @@ fun LogsScreen(
 
     val rangeStrip = rememberTimeRangeStripState()
     var showFilterSheet by remember { mutableStateOf(false) }
+    var showAuditFilterSheet by remember { mutableStateOf(false) }
 
     // Back priority chain: fexp (rangeStrip.expanded) > search
     BackHandler(enabled = uiState.isSearching) {
@@ -158,6 +162,11 @@ fun LogsScreen(
             uiState.username,
             uiState.searchQuery,
             uiState.searchField,
+            uiState.auditMode,
+            uiState.auditCategory,
+            uiState.auditResult,
+            uiState.auditUsername,
+            uiState.auditSearchField,
         ),
     )
 
@@ -168,10 +177,17 @@ fun LogsScreen(
         title = "日志",
         listState = listState,
         navigationIcon = { DrawerMenuButton(onOpenDrawer) },
-        search = TopBarSearchConfig(
+        // 旧版服务端的「管理」下，普通用户没有可搜的字段（见 [LogsState.canSearch]）。
+        search = if (!uiState.canSearch) null else TopBarSearchConfig(
             isSearching = uiState.isSearching,
             query = uiState.searchQuery,
-            placeholder = if (uiState.isAdmin) "模型、#渠道、令牌、Request ID" else "模型、令牌、Request ID",
+            placeholder = when {
+                uiState.legacyManageMode -> "用户名"
+                uiState.auditMode && uiState.canFilterAuditUser -> "用户名、Request ID"
+                uiState.auditMode -> "Request ID"
+                uiState.isAdmin -> "模型、#渠道、令牌、Request ID"
+                else -> "模型、令牌、Request ID"
+            },
             onOpen = {
                 rangeStrip.collapse()
                 viewModel.setSearching(true)
@@ -183,9 +199,15 @@ fun LogsScreen(
         actions = {
             TopBarIconButton(
                 icon = Icons.Outlined.Tune,
-                contentDescription = "筛选日志",
+                contentDescription = when {
+                    uiState.legacyManageMode -> "筛选管理日志"
+                    uiState.auditMode -> "筛选审计日志"
+                    else -> "筛选日志"
+                },
                 badgeColor = if (uiState.hasExtraFilters) colors.primary else null,
-                onClick = { showFilterSheet = true },
+                onClick = {
+                    if (uiState.auditMode) showAuditFilterSheet = true else showFilterSheet = true
+                },
             )
         },
         filters = {
@@ -195,6 +217,7 @@ fun LogsScreen(
                     rangeStrip = rangeStrip,
                     onSelectRange = viewModel::selectTimeRange,
                     onPickPrimaryType = viewModel::setLogType,
+                    onPickAudit = viewModel::selectAudit,
                 )
                 ActiveConditionRow(conditions = logConditions(uiState, viewModel))
             }
@@ -210,7 +233,7 @@ fun LogsScreen(
             isLoading = uiState.paging.isLoading,
             isRefreshing = uiState.paging.isRefreshing,
             error = uiState.paging.error,
-            isEmpty = uiState.sections.isEmpty(),
+            isEmpty = uiState.isListEmpty,
             onRefresh = viewModel::refresh,
             onRetry = { viewModel.reload(showSkeleton = true) },
             topContentPadding = topContentPadding,
@@ -226,14 +249,36 @@ fun LogsScreen(
         ) {
             // 空态和有数据共用同一个 LazyColumn，统计行用同一个 key：两种状态互相切换时它是同一个实例，数字照常滚动。
             val listEnter = LocalListEnter.current
-            val isEmpty = uiState.sections.isEmpty()
+            val isEmpty = uiState.isListEmpty
             val hasAnyFilter = uiState.hasAnyFilter
+            val showingAudit = uiState.showingAudit
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = topContentPadding, bottom = 28.dp + navBarBottom),
             ) {
-                if (!isEmpty || uiState.stat != null) {
+                if (showingAudit && (!isEmpty || uiState.auditFailureCount != null)) {
+                    item(key = "audit_summary", contentType = "audit_summary") {
+                        AuditSummaryBar(
+                            total = uiState.paging.totalCount,
+                            failureCount = uiState.auditFailureCount,
+                            result = uiState.auditResult,
+                            selfOnly = uiState.isAdmin && uiState.auditSelfOnly,
+                            matchHint = uiState.resultMatchHint,
+                            modifier = Modifier.staggerIn(listEnter, 0),
+                        )
+                    }
+                }
+                if (uiState.showingLegacyManage) {
+                    item(key = "legacy_manage_summary", contentType = "legacy_manage_summary") {
+                        LegacyManageSummaryBar(
+                            login = uiState.auditCategory == AuditCategory.Login,
+                            matchHint = uiState.resultMatchHint,
+                            modifier = Modifier.staggerIn(listEnter, 0),
+                        )
+                    }
+                }
+                if (!showingAudit && !uiState.showingLegacyManage && (!isEmpty || uiState.stat != null)) {
                     item(key = "stat_header", contentType = "stat") {
                         LogStatSummaryBar(
                             stat = uiState.stat,
@@ -249,7 +294,11 @@ fun LogsScreen(
                 if (isEmpty) {
                     item(key = "empty", contentType = "empty") {
                         EmptyState(
-                            title = "暂无匹配的日志",
+                            title = when {
+                                uiState.legacyManageMode -> "暂无管理记录"
+                                uiState.auditMode -> "暂无审计记录"
+                                else -> "暂无匹配的日志"
+                            },
                             description = uiState.emptyDescription,
                             actionLabel = if (hasAnyFilter) "重置筛选" else "调整时间范围",
                             onAction = {
@@ -261,7 +310,38 @@ fun LogsScreen(
 
                 // Row offset for staggerIn, computed from the same sections this builder iterates.
                 var rowOffset = 0
-                uiState.sections.forEach { section ->
+                if (showingAudit) {
+                    uiState.auditSections.forEach { section ->
+                        val isExpanded = section.key !in uiState.collapsedSections
+                        val headerIdx = rowOffset
+                        item(key = section.key, contentType = "hour_header") {
+                            SectionHeader(
+                                title = section.title,
+                                modifier = animateListItem().staggerIn(listEnter, headerIdx),
+                                rightText = section.rightSummaryText,
+                                expanded = isExpanded,
+                                onToggle = { viewModel.toggleSection(section.key) },
+                                accessibilityText = section.accessibilityText,
+                            )
+                        }
+                        if (isExpanded) {
+                            val baseRowIdx = rowOffset
+                            rowOffset += section.items.size
+                            itemsIndexed(
+                                items = section.items,
+                                key = { _, it -> it.uniqueKey },
+                                contentType = { _, _ -> "audit_row" },
+                            ) { itemIdx, item ->
+                                AuditRow(
+                                    item = item,
+                                    onClick = { onOpenAuditDetail(item.uniqueKey) },
+                                    modifier = animateListItem().staggerIn(listEnter, baseRowIdx + itemIdx),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!showingAudit) uiState.sections.forEach { section ->
                     val isExpanded = section.key !in uiState.collapsedSections
                     val headerIdx = rowOffset
                     item(
@@ -323,11 +403,36 @@ fun LogsScreen(
             onDismiss = { showFilterSheet = false },
         )
     }
+
+    if (showAuditFilterSheet) {
+        AuditFilterSheet(
+            state = uiState,
+            onApply = viewModel::applyAuditFilterSheet,
+            onReset = viewModel::resetFilters,
+            onDismiss = { showAuditFilterSheet = false },
+        )
+    }
 }
 
 /** Extra conditions on top of the time range and primary type, in a fixed order (see [ActiveConditionRow]). */
 @Composable
 private fun logConditions(state: LogsState, viewModel: LogsViewModel): List<FilterCondition> {
+    if (state.auditMode) {
+        val user = state.auditUsername.takeIf { state.canFilterAuditUser && it.isNotBlank() }
+        return remember(state.auditCategory, state.auditResult, user, viewModel) {
+            buildList {
+                state.auditCategory?.let {
+                    add(FilterCondition("audit_category", "分类", it.label, viewModel::clearAuditCategory))
+                }
+                if (state.auditResult != AuditResult.All) {
+                    add(FilterCondition("audit_result", "结果", state.auditResult.label, viewModel::clearAuditResult))
+                }
+                if (user != null) {
+                    add(FilterCondition("audit_user", "用户", user, viewModel::clearAuditUsername))
+                }
+            }
+        }
+    }
     val extraType = state.logType.takeIf { it in LogType.ExtraOptions }
     return remember(extraType, state.channelId, state.channelName, state.tokenName, state.modelName, state.username, viewModel) {
         buildList {
@@ -357,15 +462,22 @@ private fun LogFilterStrip(
     rangeStrip: TimeRangeStripState,
     onSelectRange: (TimeRange) -> Unit,
     onPickPrimaryType: (LogType) -> Unit,
+    onPickAudit: () -> Unit,
 ) {
-    val primaryTypeLabels = remember { LogType.PrimaryOptions.map { it.label } }
-    val selectedPrimaryIdx = LogType.PrimaryOptions.indexOf(state.logType)
+    // 「全部 / 消费 / 错误」对应普通日志的 type；最后一项「管理」改看审计日志。
+    val primaryTypeLabels = remember { LogType.PrimaryOptions.map { it.label } + AUDIT_OPTION_LABEL }
+    val selectedPrimaryIdx = if (state.auditMode) LogType.PrimaryOptions.size else LogType.PrimaryOptions.indexOf(state.logType)
 
     // 与下方统计行同时出现：列表内容（含「暂无匹配」+ 统计）显示出来时才有条数，骨架屏 / 整页错误时不显示。
     val paging = state.paging
+    val hasSummary = when {
+        state.showingAudit -> state.auditFailureCount != null
+        state.showingLegacyManage -> true
+        else -> state.stat != null
+    }
     val countVisible = !paging.isLoading &&
-        !(paging.error != null && state.sections.isEmpty()) &&
-        (state.sections.isNotEmpty() || state.stat != null)
+        !(paging.error != null && state.isListEmpty) &&
+        (!state.isListEmpty || hasSummary)
 
     TimeRangeStrip(
         state = rangeStrip,
@@ -377,18 +489,28 @@ private fun LogFilterStrip(
             FilterPillGroup(
                 options = primaryTypeLabels,
                 selectedIndex = selectedPrimaryIdx,
-                onSelect = { onPickPrimaryType(LogType.PrimaryOptions[it]) },
+                onSelect = { idx ->
+                    if (idx >= LogType.PrimaryOptions.size) onPickAudit() else onPickPrimaryType(LogType.PrimaryOptions[idx])
+                },
             )
         },
         trailingContent = {
-            LogTotalCount(totalCount = paging.totalCount, visible = countVisible)
+            LogTotalCount(
+                totalCount = paging.totalCount,
+                visible = countVisible,
+                unitLabel = when {
+                    state.showingAudit -> "条审计记录"
+                    state.showingLegacyManage -> "条管理记录"
+                    else -> "条日志"
+                },
+            )
         },
     )
 }
 
 /** 筛选条最右端的结果条数，变化时逐位滚动；出现 / 消失时淡入淡出并平滑让出宽度。 */
 @Composable
-private fun LogTotalCount(totalCount: Long, visible: Boolean) {
+private fun LogTotalCount(totalCount: Long, visible: Boolean, unitLabel: String) {
     val colors = AppTheme.colors
     val countText = remember(totalCount) { formatNumber(totalCount) }
     AnimatedVisibility(
@@ -397,7 +519,7 @@ private fun LogTotalCount(totalCount: Long, visible: Boolean) {
         exit = fadeOut(Motion.fadeOutFast()) + shrinkHorizontally(Motion.moveTween(), shrinkTowards = Alignment.End),
     ) {
         Row(
-            modifier = Modifier.clearAndSetSemantics { contentDescription = "共 $countText 条日志" },
+            modifier = Modifier.clearAndSetSemantics { contentDescription = "共 $countText $unitLabel" },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RollingNumber(text = countText, style = SummaryStrongStyle, color = colors.ink)
@@ -405,6 +527,8 @@ private fun LogTotalCount(totalCount: Long, visible: Boolean) {
         }
     }
 }
+
+private const val AUDIT_OPTION_LABEL = "管理"
 
 private val SummaryStrongStyle = SummaryLineStyle.copy(fontWeight = FontWeight.SemiBold)
 private val SummaryLiveValueStyle = SummaryLineStyle.copy(fontWeight = FontWeight.Medium)
@@ -537,6 +661,115 @@ private fun LogStatSummaryBar(
         }
     }
 }
+
+/**
+ * 「管理」下的统计行：不显示消耗与 RPM / TPM（它们只对消费日志有意义），改为当前查询下成功 / 失败条数，
+ * 失败数大于 0 时用 crit。管理员没有全站审计权限而退回本人记录时，追加「仅显示我的记录」。
+ */
+@Composable
+private fun AuditSummaryBar(
+    total: Long,
+    failureCount: Long?,
+    result: AuditResult,
+    selfOnly: Boolean,
+    matchHint: String?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AppTheme.colors
+    val failures = failureCount?.coerceIn(0L, total)
+    val successText = remember(total, failures) { failures?.let { formatNumber(total - it) } ?: "—" }
+    val failureText = remember(failures) { failures?.let { formatNumber(it) } ?: "—" }
+    val showSuccess = result != AuditResult.Failure
+    val showFailure = result != AuditResult.Success
+    val failureColor = if ((failures ?: 0L) > 0L) colors.crit else colors.ink
+    val notes = remember(selfOnly, matchHint) {
+        listOfNotNull(if (selfOnly) "仅显示我的记录" else null, matchHint)
+    }
+    val accessibilityText = remember(showSuccess, showFailure, successText, failureText, notes) {
+        buildList {
+            if (showSuccess) add("成功 $successText 条")
+            if (showFailure) add("失败 $failureText 条")
+            addAll(notes)
+        }.joinToString("，")
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 28.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 6.dp)
+            .clearAndSetSemantics { contentDescription = accessibilityText },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RollingOrEllipsized(
+            rolling = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showSuccess) {
+                        Text(text = "成功 ", color = colors.ink2, maxLines = 1, style = SummaryLineStyle)
+                        RollingNumber(text = successText, style = SummaryStrongStyle, color = colors.ink)
+                    }
+                    if (showSuccess && showFailure) {
+                        Text(text = " · ", color = colors.ink2, maxLines = 1, style = SummaryLineStyle)
+                    }
+                    if (showFailure) {
+                        Text(text = "失败 ", color = colors.ink2, maxLines = 1, style = SummaryLineStyle)
+                        RollingNumber(text = failureText, style = SummaryStrongStyle, color = failureColor)
+                    }
+                    notes.forEach { note ->
+                        Text(text = " · $note", color = colors.ink3, maxLines = 1, style = SummaryLineStyle)
+                    }
+                }
+            },
+            static = {
+                val summary = remember(showSuccess, showFailure, successText, failureText, failureColor, notes, colors) {
+                    buildAnnotatedString {
+                        if (showSuccess) {
+                            append("成功 ")
+                            withStyle(SpanStyle(color = colors.ink, fontWeight = FontWeight.SemiBold)) { append(successText) }
+                        }
+                        if (showSuccess && showFailure) append(" · ")
+                        if (showFailure) {
+                            append("失败 ")
+                            withStyle(SpanStyle(color = failureColor, fontWeight = FontWeight.SemiBold)) { append(failureText) }
+                        }
+                        notes.forEach { note -> withStyle(SpanStyle(color = colors.ink3)) { append(" · $note") } }
+                    }
+                }
+                Text(text = summary, color = colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis, style = SummaryLineStyle)
+            },
+        )
+    }
+}
+
+/**
+ * 旧版服务端「管理」（普通日志 `type = 3`，登录 `type = 7`）的统计行：这类记录没有消耗，RPM / TPM 与它无关，
+ * 这些数字一概不显示；只说明这是旧版服务端日志里的哪类记录（所以没有结果筛选），有搜索时追加匹配方式。
+ * 条数在筛选条最右端。
+ */
+@Composable
+private fun LegacyManageSummaryBar(
+    login: Boolean,
+    matchHint: String?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AppTheme.colors
+    val text = remember(login, matchHint) {
+        listOfNotNull(if (login) LEGACY_LOGIN_NOTE else LEGACY_MANAGE_NOTE, matchHint).joinToString(" · ")
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 28.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 6.dp)
+            .clearAndSetSemantics { contentDescription = text },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = text, color = colors.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis, style = SummaryLineStyle)
+    }
+}
+
+private const val LEGACY_MANAGE_NOTE = "旧版服务端 · 管理与安全操作记录"
+private const val LEGACY_LOGIN_NOTE = "旧版服务端 · 登录记录"
 
 /** 按 [static] 的完整宽度判断：放得下就显示可滚动数字的 [rolling]，放不下改用末尾省略的 [static]。 */
 @Composable

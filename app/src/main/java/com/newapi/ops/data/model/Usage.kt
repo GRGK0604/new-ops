@@ -27,10 +27,3 @@ data class LogStat(
     val rpm: Long = 0L,
     val tpm: Long = 0L,
 )
-
-@Serializable
-data class LogCountPage(
-    val page: Int = 1,
-    @SerialName("page_size") val pageSize: Int = 1,
-    val total: Long = 0L,
-)

@@ -1,6 +1,14 @@
 package com.newapi.ops.ui.home
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.AnimatedContent
+import com.newapi.ops.ui.theme.rememberIsReducedMotion
+import com.newapi.ops.ui.theme.Motion
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -101,6 +109,9 @@ private val SkeletonBarHeights = floatArrayOf(0.42f, 0.58f, 0.36f, 0.70f, 0.52f,
 
 private const val ShareStackEnterIndex = 8
 private const val ShareRowsEnterIndex = 9
+
+/** KPI 下面只剩一行四列，趋势区块紧跟着它，比区块间默认的 40dp 收紧一些。 */
+private val TrendBlockTop = 32.dp
 private val ShareNameWidths = floatArrayOf(0.62f, 0.46f, 0.54f)
 
 @Composable
@@ -159,7 +170,7 @@ internal fun TrendSection(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         // 标题旁写明粒度：一根柱子是一小时 / 一天 / 一周 / 一月。
-        BlockHeader(title = "趋势", caption = unit?.caption) {
+        BlockHeader(title = "趋势", caption = unit?.caption, topPadding = TrendBlockTop) {
             SegmentedControl(
                 options = metricOptions,
                 selectedIndex = metric.ordinal,
@@ -215,6 +226,7 @@ internal fun TrendSection(
                     formatAxis = formatAxis,
                     minStep = if (metric == TrendMetric.Spend) 0.0 else 1.0,
                     barLabels = barLabels,
+                    morphKey = metric,
                     onSelectIndex = onSelectBucket,
                     enter = enter,
                     modifier = Modifier
@@ -308,11 +320,46 @@ private fun TrendBarChartCanvas(
     /** 刻度步长下限：请求数、Tokens 是整数，步长不能小于 1；消耗是金额，不设下限。 */
     minStep: Double,
     barLabels: List<String>,
+    /** 换了它（切换消耗 / Tokens / 请求）且柱数不变时，柱高从旧指标平滑变到新指标，刻度和柱顶数值交叉淡化。 */
+    morphKey: Any,
     onSelectIndex: (Int) -> Unit,
     enter: ListEnterAnimation,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
+    val reducedMotion = rememberIsReducedMotion()
+
+    // 这一帧要画的目标：每根柱的高度比例（0..1）、三格刻度文字、柱顶数值。纵轴上限与网格同一把尺。
+    val target = remember(values, minStep, formatAxis, barLabels) {
+        val step = niceStep(values.maxOrNull() ?: 0.0).coerceAtLeast(minStep)
+        val yMax = step * 3.0
+        ChartFrame(
+            ratios = FloatArray(values.size) { (values[it] / yMax).coerceIn(0.0, 1.0).toFloat() },
+            ticks = List(3) { formatAxis(step * (it + 1)) },
+            barLabels = barLabels,
+        )
+    }
+    val morph = remember { ChartMorph(target, morphKey) }
+    // 在组合阶段就把新目标登记好，绘制当帧就从旧画面起步，不会先闪一帧新柱再跳回去。
+    if (morph.to !== target) {
+        val animate = !reducedMotion && morphKey != morph.key && morph.to.ratios.size == target.ratios.size
+        morph.from = if (animate) morph.snapshot() else target
+        morph.to = target
+        morph.key = morphKey
+        morph.pendingStart = animate
+        morph.version++
+        if (!animate) morph.pendingSnap = true
+    }
+    LaunchedEffect(morph.version) {
+        if (morph.pendingStart) {
+            morph.progress.snapTo(0f)
+            morph.pendingStart = false
+            morph.progress.animateTo(1f, Motion.moveTween(Motion.Slow))
+        } else {
+            morph.progress.snapTo(1f)
+            morph.pendingSnap = false
+        }
+    }
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
 
@@ -389,21 +436,20 @@ private fun TrendBarChartCanvas(
     ) {
         if (values.isEmpty()) return@Canvas
 
-        val maxVal = values.maxOrNull() ?: 0.0
-        // 纵轴上限就是三格刻度的顶端，网格线和柱高用同一把尺；
+        // 纵轴上限就是三格刻度的顶端，网格线和柱高用同一把尺（见 [target]）；网格线位置与指标无关，切换时不动。
         // 不能再给上限单独设下限，否则小金额（如 $0.13 → 刻度 0.05）时网格和柱子会被压扁在底部。
-        val step = niceStep(maxVal).coerceAtLeast(minStep)
-        val yMax = step * 3.0
+        val p = morph.drawProgress()
+        val fromFrame = morph.from
+        val toFrame = morph.to
+        val oldAlpha = (1f - p * 2f).coerceIn(0f, 1f)
+        val newAlpha = (p * 2f - 1f).coerceIn(0f, 1f)
         val innerH = (size.height - padTopPx - padBottomPx).coerceAtLeast(1f)
         val chartW = (size.width - padLeftPx).coerceAtLeast(1f)
         val slot = chartW / values.size
         val barW = barWidth(slot, values.size)
         val cornerR = 4.dp.toPx()
 
-        fun yOf(v: Double): Float {
-            val ratio = (v / yMax).coerceIn(0.0, 1.0).toFloat()
-            return padTopPx + innerH - ratio * innerH
-        }
+        fun yOfRatio(ratio: Float): Float = padTopPx + innerH - ratio * innerH
         fun centerOf(idx: Int): Float = padLeftPx + slot * idx + slot / 2f
 
         // 首屏：刻度文字随柱子淡入，柱子从基线逐根长出（只在 draw 阶段读入场时钟）。
@@ -413,10 +459,23 @@ private fun TrendBarChartCanvas(
         xLabelSelectedPaint.alpha = axisAlpha
         val strokeW = 1.dp.toPx()
         for (k in 0..3) {
-            val yy = yOf(step * k)
+            val yy = yOfRatio(k / 3f)
             drawLine(color = gridColor, start = Offset(padLeftPx, yy), end = Offset(size.width, yy), strokeWidth = strokeW)
-            val tick = if (k == 0) "0" else formatAxis(step * k)
-            drawContext.canvas.nativeCanvas.drawText(tick, 0f, yy + 4.dp.toPx(), axisPaint)
+            val ty = yy + 4.dp.toPx()
+            if (k == 0) {
+                drawContext.canvas.nativeCanvas.drawText("0", 0f, ty, axisPaint)
+            } else {
+                // 刻度文字：旧指标的先淡出，新指标的再淡入，不会两组字叠在一起。
+                if (oldAlpha > 0f) {
+                    axisPaint.alpha = (axisAlpha * oldAlpha).roundToInt()
+                    drawContext.canvas.nativeCanvas.drawText(fromFrame.ticks[k - 1], 0f, ty, axisPaint)
+                }
+                if (newAlpha > 0f) {
+                    axisPaint.alpha = (axisAlpha * newAlpha).roundToInt()
+                    drawContext.canvas.nativeCanvas.drawText(toFrame.ticks[k - 1], 0f, ty, axisPaint)
+                }
+                axisPaint.alpha = axisAlpha
+            }
         }
 
         val baseline = padTopPx + innerH
@@ -429,7 +488,8 @@ private fun TrendBarChartCanvas(
 
         values.forEachIndexed { idx, value ->
             val x = padLeftPx + slot * idx + (slot - barW) / 2f
-            val top = yOf(value)
+            val ratio = morph.ratioAt(idx, p)
+            val top = yOfRatio(ratio)
             val grow = enter.progress(TrendBarsEnterIndex, idx * barStaggerMs)
             val barH = (baseline - top).coerceAtLeast(if (value > 0.0) 3.dp.toPx() else 2.dp.toPx()) * grow
             val actualTop = baseline - barH
@@ -467,18 +527,73 @@ private fun TrendBarChartCanvas(
             }
 
             if (isSel) {
-                valPaint.alpha = (grow * 255).roundToInt()
-                val lbl = barLabels.getOrNull(idx).orEmpty()
-                val halfW = valPaint.measureText(lbl) / 2f
-                val clampedX = centerX.coerceIn(padLeftPx + halfW, size.width - halfW)
-                drawContext.canvas.nativeCanvas.drawText(
-                    lbl,
-                    clampedX,
-                    (actualTop - 6.dp.toPx()).coerceAtLeast(valPaint.textSize),
-                    valPaint,
-                )
+                // 柱顶数值跟着柱顶走；换指标时旧数值淡出、新数值淡入。
+                fun drawValue(lbl: String, alpha: Float) {
+                    if (alpha <= 0f || lbl.isEmpty()) return
+                    valPaint.alpha = (grow * alpha * 255).roundToInt()
+                    val halfW = valPaint.measureText(lbl) / 2f
+                    val clampedX = centerX.coerceIn(padLeftPx + halfW, size.width - halfW)
+                    drawContext.canvas.nativeCanvas.drawText(
+                        lbl,
+                        clampedX,
+                        (actualTop - 6.dp.toPx()).coerceAtLeast(valPaint.textSize),
+                        valPaint,
+                    )
+                }
+                if (p >= 1f) {
+                    drawValue(toFrame.barLabels.getOrNull(idx).orEmpty(), 1f)
+                } else {
+                    drawValue(fromFrame.barLabels.getOrNull(idx).orEmpty(), oldAlpha)
+                    drawValue(toFrame.barLabels.getOrNull(idx).orEmpty(), newAlpha)
+                }
             }
         }
+    }
+}
+
+/** 趋势图某一刻的画面：柱高比例、三格刻度文字、柱顶数值。 */
+private class ChartFrame(
+    val ratios: FloatArray,
+    val ticks: List<String>,
+    val barLabels: List<String>,
+)
+
+/**
+ * 切换指标时的柱高过渡：[from] → [to]，进度只在绘制阶段读取，不触发重组。
+ * 过渡途中又切换时，从此刻屏幕上的高度（[snapshot]）接着变，不先跳回。
+ */
+private class ChartMorph(initial: ChartFrame, var key: Any) {
+    var from: ChartFrame = initial
+    var to: ChartFrame = initial
+    val progress = Animatable(1f)
+    var version by mutableIntStateOf(0)
+    /** 已登记要过渡、但过渡协程还没把进度归零：这几帧按起点画。 */
+    var pendingStart = false
+    /** 已登记直接落位、但协程还没把进度置 1：这几帧按终点画。 */
+    var pendingSnap = false
+
+    fun drawProgress(): Float = when {
+        pendingStart -> 0f
+        pendingSnap -> 1f
+        else -> progress.value
+    }
+
+    /** [p] 已经是按 [Motion.moveTween] 缓动后的进度，直接线性插值。 */
+    fun ratioAt(idx: Int, p: Float): Float {
+        val b = to.ratios.getOrElse(idx) { 0f }
+        if (p >= 1f || from.ratios.size != to.ratios.size) return b
+        val a = from.ratios.getOrElse(idx) { 0f }
+        return a + (b - a) * p
+    }
+
+    fun snapshot(): ChartFrame {
+        val p = drawProgress()
+        if (p >= 1f) return to
+        return ChartFrame(
+            ratios = FloatArray(to.ratios.size) { ratioAt(it, p) },
+            ticks = if (p < 0.5f) from.ticks else to.ticks,
+            barLabels = if (p < 0.5f) from.barLabels else to.barLabels,
+        )
     }
 }
 
@@ -503,39 +618,67 @@ private fun niceStep(maxVal: Double): Double {
  */
 @Composable
 internal fun ModelShareSection(
-    items: List<ModelShareItem>,
+    shares: Map<TrendMetric, List<ModelShareItem>>,
+    metric: TrendMetric,
     siteStatus: SiteStatus?,
     loaded: Boolean,
     enter: ListEnterAnimation,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        BlockHeader(title = "模型消耗")
+        BlockHeader(title = metric.shareTitle)
         SkeletonSwap(
             loaded = loaded,
             enter = enter,
             skeleton = { ModelShareSkeleton(enter) },
         ) {
-            ModelShareContent(items, siteStatus, enter)
+            // 跟着趋势图的指标走：换指标时旧排行先淡出，新排行再淡入，行数不同时高度平滑过渡。
+            AnimatedContent(
+                targetState = metric,
+                transitionSpec = { Motion.contentSwap() },
+                label = "model_share_metric",
+            ) { m ->
+                ModelShareContent(shares[m].orEmpty(), m, siteStatus, enter)
+            }
         }
     }
 }
+
+private val TrendMetric.shareTitle: String
+    get() = when (this) {
+        TrendMetric.Spend -> "模型消耗"
+        TrendMetric.Tokens -> "模型 Tokens"
+        TrendMetric.Requests -> "模型请求"
+    }
 
 /** 堆叠条从左向右展开（只在 draw 阶段裁剪），图例行随后逐行淡入。 */
 @Composable
 private fun ModelShareContent(
     items: List<ModelShareItem>,
+    metric: TrendMetric,
     siteStatus: SiteStatus?,
     enter: ListEnterAnimation,
 ) {
     val colors = AppTheme.colors
-    val palette = listOf(colors.s1, colors.s2, colors.s3, colors.s4, colors.s5)
-    val rows = remember(items, siteStatus) {
-        items.map { "${it.percent.roundToInt()}%" to formatQuota(it.quota, siteStatus) }
+    // 前 [UsageAggregator.TopModels] 个模型各一种颜色，「其他」用 sOther。
+    val palette = listOf(colors.s1, colors.s2, colors.s3, colors.s4, colors.s5, colors.s6)
+    val rows = remember(items, metric, siteStatus) {
+        items.map {
+            val value = when (metric) {
+                TrendMetric.Spend -> formatQuota(it.value, siteStatus)
+                TrendMetric.Tokens -> formatCompact(it.value)
+                TrendMetric.Requests -> if (it.value < 10_000L) formatNumber(it.value) else formatCompact(it.value)
+            }
+            "${it.percent.roundToInt()}%" to value
+        }
     }
 
     if (items.isEmpty()) {
         Text(
-            text = "这段时间没有模型消耗记录",
+            text = when (metric) {
+                TrendMetric.Spend -> "这段时间没有模型消耗记录"
+                TrendMetric.Tokens -> "这段时间没有 Tokens 记录"
+                TrendMetric.Requests -> "这段时间没有请求记录"
+            },
             color = colors.ink3,
             style = ShareNameStyle,
             modifier = Modifier.staggerIn(enter, ShareStackEnterIndex).padding(start = 4.dp),
@@ -560,7 +703,7 @@ private fun ModelShareContent(
                         }
                     },
                 )
-                .clearAndSetSemantics { contentDescription = "各模型消耗占比" },
+                .clearAndSetSemantics { contentDescription = "各模型${metric.label}占比" },
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             val last = items.lastIndex
@@ -574,7 +717,7 @@ private fun ModelShareContent(
                 }
                 Box(
                     modifier = Modifier
-                        .weight(item.quota.toFloat().coerceAtLeast(1f))
+                        .weight(item.value.toFloat().coerceAtLeast(1f))
                         .fillMaxHeight()
                         .background(segColor, shape),
                 )

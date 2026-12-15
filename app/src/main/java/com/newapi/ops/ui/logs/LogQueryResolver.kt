@@ -11,6 +11,12 @@ enum class LogSearchField(val label: String) {
     RequestId("Request ID"),
 }
 
+/** 「管理」（审计日志）下搜索框匹配的字段：服务端只支持用户名与 Request ID 两种精确匹配。 */
+enum class AuditSearchField(val label: String) {
+    Username("用户名"),
+    RequestId("Request ID"),
+}
+
 data class ChannelOption(
     val id: Long,
     val name: String,
@@ -57,6 +63,47 @@ object LogQueryResolver {
             return LogSearchField.Token
         }
         return LogSearchField.Model
+    }
+
+    /**
+     * 审计日志的搜索字段：形如 Request ID 的按 Request ID；否则能按用户筛选（管理员全站视角）时按用户名，
+     * 不能时（只看自己的记录）仍按 Request ID 精确查找。
+     */
+    fun detectAuditSearchField(query: String, canFilterUsername: Boolean): AuditSearchField {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return if (canFilterUsername) AuditSearchField.Username else AuditSearchField.RequestId
+        if (!canFilterUsername || isLikelyRequestId(trimmed)) return AuditSearchField.RequestId
+        return AuditSearchField.Username
+    }
+
+    fun buildAuditMatchHint(searchQuery: String, field: AuditSearchField): String? =
+        if (searchQuery.isBlank()) null else "按${field.label}匹配"
+
+    fun buildAuditEmptyDescription(
+        trimmedQuery: String,
+        field: AuditSearchField,
+        hasAnyFilter: Boolean,
+    ): String = when {
+        trimmedQuery.isNotEmpty() && field == AuditSearchField.Username ->
+            "未找到用户「$trimmedQuery」的审计记录（精确匹配用户名），可放宽时间范围或换个关键词"
+        trimmedQuery.isNotEmpty() ->
+            "未找到 Request ID 为「$trimmedQuery」的审计记录（精确匹配），可放宽时间范围或换个关键词"
+        hasAnyFilter -> FILTERED_EMPTY_DESCRIPTION
+        else -> AUDIT_EMPTY_DESCRIPTION
+    }
+
+    const val AUDIT_EMPTY_DESCRIPTION = "该时间范围内没有登录、安全或管理操作记录"
+
+    const val LEGACY_MANAGE_EMPTY_DESCRIPTION = "该时间范围内没有管理或安全操作记录"
+    const val LEGACY_LOGIN_EMPTY_DESCRIPTION = "该时间范围内没有登录记录"
+
+    /** 旧版服务端「管理」（`/api/log/?type=3`，登录 `type=7`）的空态：只能按用户名精确筛选。 */
+    fun buildLegacyManageEmptyDescription(trimmedQuery: String, hasAnyFilter: Boolean, login: Boolean = false): String = when {
+        trimmedQuery.isNotEmpty() ->
+            "未找到用户「$trimmedQuery」的${if (login) "登录" else "管理"}记录（精确匹配用户名），可放宽时间范围或换个关键词"
+        login -> LEGACY_LOGIN_EMPTY_DESCRIPTION
+        hasAnyFilter -> FILTERED_EMPTY_DESCRIPTION
+        else -> LEGACY_MANAGE_EMPTY_DESCRIPTION
     }
 
     private fun isLikelyRequestId(trimmed: String): Boolean {

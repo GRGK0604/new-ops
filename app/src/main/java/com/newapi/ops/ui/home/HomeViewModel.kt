@@ -7,7 +7,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
-import com.newapi.ops.data.model.LogStat
 import com.newapi.ops.data.model.QuotaData
 import com.newapi.ops.data.model.Site
 import com.newapi.ops.ui.common.TimeRange
@@ -40,7 +39,7 @@ data class HomeState(
     val error: String? = null,
     val loadedSiteId: String? = null,
     val isAdmin: Boolean = false,
-    // 时间范围：选择条立即反映用户的选择，数据随后按它加载。
+    // 时间范围（选项见 [TimeRange.HomePresets]）：选择条立即反映用户的选择，数据随后按它加载。
     val range: TimeRange = TimeRange.OneDay,
     val customFromSec: Long? = null,
     val customToSec: Long? = null,
@@ -63,14 +62,6 @@ data class HomeState(
     val isNonDefaultRange: Boolean
         get() = range != TimeRange.OneDay
 }
-
-/** 一个时间窗用到的原始数据；可选项拿不到时为 null，由 [UsageAggregator.summarize] 决定怎么显示。 */
-private class UsageFetch(
-    val rows: List<QuotaData>,
-    val stat: LogStat?,
-    val consumeCount: Long?,
-    val errorCount: Long?,
-)
 
 class HomeViewModel(
     private val container: AppContainer,
@@ -96,6 +87,7 @@ class HomeViewModel(
     /** 首页加载与公告弹层共用一条公告写入通道和代次，避免早发出的首页刷新覆盖后来打开的公告弹层。 */
     private var noticeGeneration = 0L
     private var noticeJob: Job? = null
+
 
     /** 抽屉的「自动禁用渠道」角标只由首页写入：渠道有改动时重新数一次。 */
     fun onChannelRevisionChanged(revision: Long) {
@@ -180,7 +172,8 @@ class HomeViewModel(
                 throw e
             } catch (e: Exception) {
                 if (gen != requestGeneration) return@launch
-                handleError(e.message ?: "加载概览数据失败", fullPage = placeholders)
+                val message = UsageRangeLimit.friendlyServerError(e.message) ?: e.message ?: "加载概览数据失败"
+                handleError(message, fullPage = placeholders)
             }
         }
     }
@@ -202,25 +195,52 @@ class HomeViewModel(
             runSuspendCatching { apis.dashboardApi.getNotice() }.getOrNull()
         }
 
+        // 本地已有用户资料时并行发起概览与角标请求，省掉等 /api/user/self 往返的一跳；仅在服务端角色变化时按新角色补拉。
+        val knownIsAdmin = site.user?.isAdmin
+        val initialChannelDeferred = knownIsAdmin?.let { admin ->
+            async { if (admin) runSuspendCatching { apis.channelApi.list(page = 1, pageSize = 100) }.getOrNull() else null }
+        }
+        val initialUsageDeferred = knownIsAdmin?.let { admin ->
+            async { runSuspendCatching { fetchUsage(admin, window, nowSec) } }
+        }
+
         val freshUser = userDeferred.await()
         val effectiveUser = freshUser ?: site.user
         val isAdmin = effectiveUser?.isAdmin ?: site.isAdmin
 
-        // 只为抽屉角标数自动禁用的渠道（渠道健康区块已移除）。
-        val channelDeferred = async {
-            if (isAdmin) runSuspendCatching { apis.channelApi.list(page = 1, pageSize = 100) }.getOrNull() else null
+        val roleUnchanged = knownIsAdmin != null && knownIsAdmin == isAdmin
+        if (!roleUnchanged) {
+            initialChannelDeferred?.cancel()
+            initialUsageDeferred?.cancel()
         }
-        val usageDeferred = async { fetchUsage(isAdmin, window) }
+
+        // 只为抽屉角标数自动禁用的渠道（渠道健康区块已移除）。
+        val channelDeferred = if (roleUnchanged) {
+            null
+        } else {
+            async { if (isAdmin) runSuspendCatching { apis.channelApi.list(page = 1, pageSize = 100) }.getOrNull() else null }
+        }
+        val usageDeferred = if (roleUnchanged) {
+            null
+        } else {
+            async { fetchUsage(isAdmin, window, nowSec) }
+        }
 
         val status = statusDeferred.await() ?: container.statuses.value[site.id]
-        val fetched = usageDeferred.await()
-        val channelPage = channelDeferred.await()
+        val fetched = if (roleUnchanged) {
+            initialUsageDeferred!!.await().getOrThrow()
+        } else {
+            usageDeferred!!.await()
+        }
+        val channelPage = if (roleUnchanged) initialChannelDeferred?.await() else channelDeferred?.await()
         val tokenBadgePage = tokenBadgeDeferred.await()
         val noticeRaw = noticeDeferred.await()
         val parsedNotice = noticeRaw?.let { raw ->
             withContext(Dispatchers.Default) { NoticeParser.parse(raw) }
         }
-        val summary = withContext(Dispatchers.Default) { summarize(fetched, window, status?.enableDataExport, nowSec, zone) }
+        val summary = withContext(Dispatchers.Default) {
+            UsageAggregator.summarize(window, fetched, status?.enableDataExport, nowSec, zone)
+        }
 
         if (gen != requestGeneration) return@coroutineScope
         // 先确认这次请求仍是最新一代，再写共享缓存，避免旧请求的资料覆盖新的。
@@ -245,63 +265,36 @@ class HomeViewModel(
         }
     }
 
-    /** 切换范围：账号、公告、角标都不变，只取新时间窗的数据。 */
+    /** 切换范围：账号、公告、角标都不变，只取新时间窗的数据：只发一次 `/api/data`。 */
     private suspend fun loadWindow(window: UsageWindow, nowSec: Long, zone: ZoneId, gen: Long) {
         val isAdmin = _state.value.isAdmin
-        val fetched = fetchUsage(isAdmin, window)
+        val fetched = fetchUsage(isAdmin, window, nowSec)
         val status = container.statuses.value[siteId]
-        val summary = withContext(Dispatchers.Default) { summarize(fetched, window, status?.enableDataExport, nowSec, zone) }
+        val summary = withContext(Dispatchers.Default) {
+            UsageAggregator.summarize(window, fetched, status?.enableDataExport, nowSec, zone)
+        }
         if (gen != requestGeneration) return
         _state.update { it.withUsage(window, summary, nowSec, zone) }
     }
 
-    private suspend fun fetchUsage(isAdmin: Boolean, window: UsageWindow): UsageFetch = coroutineScope {
-        val dashboard = apis.dashboardApi
-        val start = window.startSec
-        val end = window.endSec
-        val rowsDeferred = async {
-            if (window.unit != null) dashboard.getQuotaData(isAdmin, start, end) else emptyList()
+    /**
+     * 消耗、请求数、Tokens、趋势与模型占比全部从按小时预聚合的 quota_data 一次取出。
+     * 普通用户的 `/api/data/self` 受站点 `log_max_range_days` 限制、超出即报错：已知上限时先在本地拦下，给一句看得懂的说明。
+     */
+    private suspend fun fetchUsage(isAdmin: Boolean, window: UsageWindow, nowSec: Long): List<QuotaData> {
+        if (!isAdmin) {
+            val maxDays = container.statuses.value[siteId]?.logMaxRangeDays
+            if (UsageRangeLimit.exceeds(window, maxDays, nowSec)) throw RangeLimitException(maxDays)
         }
-        val statDeferred = async {
-            if (window.unit == null) {
-                // 「1 小时」只有这一个消耗来源，失败就整体报错，不显示空数字。
-                dashboard.getLogStat(isAdmin, start, end)
-            } else {
-                runSuspendCatching { dashboard.getLogStat(isAdmin, start, end) }.getOrNull()
-            }
-        }
-        val consumeDeferred = async {
-            runSuspendCatching { dashboard.getLogCount(isAdmin, 2, start, end) }.getOrNull()
-        }
-        val errorDeferred = async {
-            runSuspendCatching { dashboard.getLogCount(isAdmin, 5, start, end) }.getOrNull()
-        }
-        UsageFetch(
-            rows = rowsDeferred.await(),
-            stat = statDeferred.await(),
-            consumeCount = consumeDeferred.await(),
-            errorCount = errorDeferred.await(),
-        )
+        return apis.dashboardApi.getQuotaData(isAdmin, window.startSec, window.endSec)
     }
 
-    private fun summarize(
-        fetched: UsageFetch,
+    private fun HomeState.withUsage(
         window: UsageWindow,
-        dataExportEnabled: Boolean?,
+        summary: UsageSummary,
         nowSec: Long,
         zone: ZoneId,
-    ): UsageSummary = UsageAggregator.summarize(
-        window = window,
-        rows = fetched.rows,
-        stat = fetched.stat,
-        consumeCount = fetched.consumeCount,
-        errorCount = fetched.errorCount,
-        dataExportEnabled = dataExportEnabled,
-        nowSec = nowSec,
-        zone = zone,
-    )
-
-    private fun HomeState.withUsage(window: UsageWindow, summary: UsageSummary, nowSec: Long, zone: ZoneId): HomeState {
+    ): HomeState {
         val oldBuckets = usage?.buckets.orEmpty()
         val newBuckets = summary.buckets
         // 同一组柱子（刷新后起点和根数都没变）保留选中位置，否则选中最新一根。

@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -70,7 +71,11 @@ internal class FloatingFilterSlot {
     }
 }
 
-private const val FloatingChipScale = 0.86f
+/** Scale of the filter content inside the floating capsule. */
+internal const val FloatingChipScale = 0.86f
+
+/** Inset between the capsule edge and the scaled filter content, on each side. */
+private val CapsuleInset = 6.dp
 private const val ID_CAPSULE = "filters_capsule"
 private const val ID_FILTERS = "filters_content"
 
@@ -131,6 +136,21 @@ internal fun FloatingFilters(
         label = "filters_sel_bg",
     )
     val settled = remember(moveState) { derivedStateOf { moveState.value >= 0.999f } }
+    // Width the filter content gets once floating, in its own (unscaled) pixels, inside the chip row's side padding.
+    // Same arithmetic as the layout below at p = 1; the slot only changes when the top bar's buttons do.
+    val density = LocalDensity.current
+    val slotWidth = slot.right - slot.left
+    val capsuleContentWidth = remember(slotWidth, density) {
+        if (slotWidth <= 0) {
+            0
+        } else {
+            with(density) {
+                val floatW = ((slotWidth - 2 * CapsuleInset.toPx()) / FloatingChipScale + 2 * FilterBarTokens.HorizontalPad.toPx())
+                    .roundToInt()
+                (floatW - 2 * FilterBarTokens.HorizontalPad.roundToPx()).coerceAtLeast(0)
+            }
+        }
+    }
     val capsuleRadius: Density.() -> Float = {
         lerp(0f, FilterBarTokens.FloatingCapsuleHeight.toPx() / 2f, moveState.value)
     }
@@ -157,6 +177,7 @@ internal fun FloatingFilters(
                     CompositionLocalProvider(
                         LocalFilterFloating provides (compact && settled.value),
                         LocalFilterCompact provides compact,
+                        LocalCapsuleContentWidth provides capsuleContentWidth,
                     ) {
                         filters()
                     }
@@ -181,7 +202,7 @@ internal fun FloatingFilters(
             val fullW = constraints.maxWidth
             val rowH = FilterBarTokens.TopBarRowHeight.toPx()
             val capH = FilterBarTokens.FloatingCapsuleHeight.toPx()
-            val inset = 6.dp.toPx()
+            val inset = CapsuleInset.toPx()
             val rowPad = FilterBarTokens.HorizontalPad.toPx()
             val chipCenterFromBottom = FilterBarTokens.ChipCenterFromBottom.toPx()
             val slotW = (slot.right - slot.left).toFloat().coerceAtLeast(0f)

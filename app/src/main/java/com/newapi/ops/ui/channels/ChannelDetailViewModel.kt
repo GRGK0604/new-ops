@@ -39,7 +39,7 @@ data class ChannelDetailState(
     val message: UiMessage? = null,
 )
 
-/** 提示按钮对应的动作（纯数据）。 */
+/** 提示按钮对应的动作 */
 private sealed interface ChannelDetailAction : UiAction {
     data object Enable : ChannelDetailAction
     data class UndoStatus(val previousStatus: Int) : ChannelDetailAction

@@ -120,7 +120,16 @@ enum class LogType(val code: Int, val label: String) {
 
     companion object {
         val PrimaryOptions = listOf(All, Consume, Error)
-        val ExtraOptions = listOf(Topup, Manage, System, Refund, Login)
+
+        /**
+         * 筛选面板里额外的类型。不含「管理」「登录」：新版服务端把这两类写进独立的审计日志
+         * （`model/log.go` 的 `RecordLogWithAdminInfo` / `RecordLoginLog` 转调 `RecordAuditLog`），
+         * 普通日志表里不再出现，改由日志页一级筛选「管理」查看。升级前留下的旧记录仍会出现在「全部」里。
+         */
+        val ExtraOptions = listOf(Topup, System, Refund)
+
+        /** 筛选面板的类型选项。 */
+        val SheetOptions = PrimaryOptions + ExtraOptions
 
         fun labelOf(code: Int): String =
             entries.firstOrNull { it.code == code && it != All }?.label ?: "日志"

@@ -80,7 +80,10 @@ fun rememberTimeRangeStripState(): TimeRangeStripState {
     return remember(scope, context) { TimeRangeStripState(scope, context) }
 }
 
-/** 默认收起、只显示当前值的时间范围条；展开后五个预设，「自定义」走 [DateRangePickerSheet]（见 [TimeRangePickerHost]）。 */
+/**
+ * 默认收起、只显示当前值的时间范围条；展开后列出 [presets]（默认是日志页那五个），
+ * 「自定义」走 [DateRangePickerSheet]（见 [TimeRangePickerHost]）。
+ */
 @Composable
 fun TimeRangeStrip(
     state: TimeRangeStripState,
@@ -89,10 +92,11 @@ fun TimeRangeStrip(
     isActive: Boolean,
     onSelect: (TimeRange) -> Unit,
     modifier: Modifier = Modifier,
+    presets: List<TimeRange> = TimeRange.LogPresets,
     trailingContent: (@Composable () -> Unit)? = null,
     restContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    val options = remember { TimeRange.entries.map { it.shortLabel } }
+    val options = remember(presets) { presets.map { it.shortLabel } }
     ExpandableFilterStrip(
         expanded = state.expanded,
         onToggleExpand = state::toggle,
@@ -100,8 +104,8 @@ fun TimeRangeStrip(
         collapsedLabel = collapsedLabel,
         isActive = isActive,
         options = options,
-        selectedOptionIndex = selected.ordinal,
-        onOptionClick = { idx -> state.pick(TimeRange.entries[idx], onSelect) },
+        selectedOptionIndex = presets.indexOf(selected),
+        onOptionClick = { idx -> state.pick(presets[idx], onSelect) },
         modifier = modifier,
         trailingContent = trailingContent,
         restContent = restContent,

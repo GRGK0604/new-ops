@@ -145,6 +145,19 @@ class SiteSession(
         _tokenHighlight.update { cur -> if (cur?.id == requestId) null else cur }
     }
 
+    // —— 服务端能力：唯一写入方是日志页 ——
+
+    /**
+     * 服务端没有审计日志接口（`/api/audit` 返回 NoRoute 的 404）。本会话内记住，日志页「管理」直接走
+     * `/api/log/?type=3`，不再先试审计接口。只在主线程读写。
+     */
+    var auditApiMissing: Boolean = false
+        private set
+
+    fun markAuditApiMissing() {
+        auditApiMissing = true
+    }
+
     // —— 抽屉角标：唯一写入方是概览页 ——
 
     private val _drawerBadges = MutableStateFlow(DrawerBadges())

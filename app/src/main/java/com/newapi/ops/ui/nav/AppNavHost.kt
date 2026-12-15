@@ -71,6 +71,7 @@ import com.newapi.ops.ui.components.SearchDismissController
 import com.newapi.ops.ui.components.showMessage
 import com.newapi.ops.ui.home.HomeScreen
 import com.newapi.ops.ui.login.LoginScreen
+import com.newapi.ops.ui.logs.AuditDetailScreen
 import com.newapi.ops.ui.logs.LogDetailScreen
 import com.newapi.ops.ui.logs.LogsScreen
 import com.newapi.ops.ui.logs.LogsViewModel
@@ -106,6 +107,7 @@ private const val ROUTE_TOKEN_FORM_NEW = "token_form/new"
 private const val ROUTE_TOKEN_FORM_EDIT = "token_form/edit/{tokenId}"
 
 private const val ROUTE_LOG_DETAIL = "log_detail/{logKey}"
+private const val ROUTE_AUDIT_DETAIL = "audit_detail/{auditKey}"
 
 private const val ROUTE_ADMIN_USERS = "admin/users"
 private const val ROUTE_ADMIN_USER_DETAIL = "admin/users/{userId}"
@@ -603,6 +605,7 @@ private fun MainTabsShell(
                     onBlockDrawerGesture = { drawerGestureBlocked = it },
                     showSnackbarHost = currentRoute == TopLevelTab.Logs.route,
                     onOpenDetail = { logKey -> navController.navigate("log_detail/$logKey") },
+                    onOpenAuditDetail = { auditKey -> navController.navigate("audit_detail/$auditKey") },
                 )
             }
             subScreen(
@@ -626,6 +629,33 @@ private fun MainTabsShell(
                     container = container,
                     site = currentSite,
                     entry = log,
+                    snackbarHostState = snackbarHostState,
+                    showSnackbarHost = navBackStackEntry?.id == entry.id,
+                    onBack = { navController.popBackStack() },
+                    onOpenChannel = { chId -> navController.navigate("channel_detail/$chId") },
+                )
+            }
+            subScreen(
+                route = ROUTE_AUDIT_DETAIL,
+                arguments = listOf(navArgument("auditKey") { type = NavType.StringType }),
+            ) { entry ->
+                val auditKey = entry.arguments?.getString("auditKey").orEmpty()
+                val logsBackStackEntry = remember(entry) {
+                    runCatching { navController.getBackStackEntry(TopLevelTab.Logs.route) }.getOrNull()
+                }
+                val audit = if (logsBackStackEntry != null) {
+                    val logsVm: LogsViewModel = viewModel(
+                        viewModelStoreOwner = logsBackStackEntry,
+                        factory = LogsViewModel.factory(container, session),
+                    )
+                    remember(logsVm, auditKey) { logsVm.findAuditEntry(auditKey) }
+                } else {
+                    null
+                }
+                AuditDetailScreen(
+                    container = container,
+                    site = currentSite,
+                    entry = audit,
                     snackbarHostState = snackbarHostState,
                     showSnackbarHost = navBackStackEntry?.id == entry.id,
                     onBack = { navController.popBackStack() },

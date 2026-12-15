@@ -184,7 +184,9 @@ object LogSectionPresenter {
         siteStatus: SiteStatus?,
         zone: ZoneId,
     ): LogListItem {
-        val titleText = entry.modelName.ifBlank { entry.typeLabel }
+        // 管理 / 登录记录：标题写做了什么，副标题写谁做的、对谁做的（见 [ManageLogFormat]）。
+        val manage = ManageLogFormat.present(entry, isAdmin, siteStatus)
+        val titleText = manage?.title ?: entry.modelName.ifBlank { entry.typeLabel }
         val channelText = LogDetailFormat.channelLabel(entry, isAdmin)
         val clockText = formatClockSeconds(entry.createdAt, zone)
         val primaryValueText = when {
@@ -206,6 +208,11 @@ object LogSectionPresenter {
             completionTokensText = formatCompactTokens(entry.completionTokens)
             cacheTokensText = if (cacheTokens > 0L) formatCompactTokens(cacheTokens) else ""
             subtitleText = ""
+        } else if (manage != null) {
+            promptTokensText = ""
+            completionTokensText = ""
+            cacheTokensText = ""
+            subtitleText = manage.subtitle
         } else {
             promptTokensText = ""
             completionTokensText = ""

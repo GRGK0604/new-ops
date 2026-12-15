@@ -19,7 +19,7 @@ An Android client for [New-API](https://github.com/QuantumNous/new-api). Check u
 
 ## Features
 
-- **Overview**: spend, requests, tokens, success rate and live RPM/TPM for the last hour, day, 7 days, 30 days or a custom range, with a trend chart and per-model spend
+- **Overview**: spend, requests, tokens and average RPM/TPM for the last day, 7 days, 30 days, 90 days or a custom range, with a trend chart and per-model spend
 - **Logs**: the search box tells on its own whether you typed a model, token, channel or Request ID; filter by type and time range. The detail view shows model prices, time to first token, whether the request was streamed, and the request ID
 - **Channels**: filter by group and status, test one channel or many, enable, disable and change groups in bulk. When editing a channel, you can fetch the upstream model list and pick the models to add
 - **Tokens and admin**: manage tokens and copy them in bulk. Admins can also manage users, redemption codes, groups, model pricing and system settings. Check-in, two-factor authentication and device sessions are also available
@@ -55,7 +55,7 @@ keyPassword=your-password
 ## Usage
 
 - Open the app and enter your site address, for example `https://api.example.com`, then sign in with your New-API username and password. If two-factor authentication is on, the app asks for the code
-- Requires New-API v1.0.0-rc.52 or later
+- Requires New-API v1.0.0-rc.22 or later
 - The app's interface is in Chinese
 - Admin accounts also see channels, users, redemption codes, groups, model pricing and system settings. Regular users see only their own usage, logs and tokens
 - To add or switch sites, go to "我的" (Me)

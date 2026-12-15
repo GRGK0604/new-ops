@@ -1,5 +1,6 @@
 package com.newapi.ops.ui.channels
 
+import com.newapi.ops.ui.components.keepInViewWhileEditing
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.clickable
@@ -210,9 +211,11 @@ private fun MappingVisualRow(
         }
     }
 
+    // 请求模型输入 + 目标模型选择是一组：聚焦输入框时整组滚到键盘和保存栏上方，输完可以直接点下一行去选目标模型。
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .keepInViewWhileEditing()
             .graphicsLayer {
                 val a = appear.value
                 val l = leave.value

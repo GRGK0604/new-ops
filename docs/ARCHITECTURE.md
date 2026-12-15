@@ -88,4 +88,4 @@ app/src/main/java/com/newapi/ops/
 
 ## 颜色
 
-照搬原型 `:root` 和 `[data-theme=dark]` 里的变量，放进 `ui/theme/Color.kt`，通过 `AppColors`（CompositionLocal）提供 Material 3 `ColorScheme` 之外的语义色：`good`、`warn`、`slow`、`crit`、`off`、图表系列色 `s1`~`s5`、`ink2`、`ink3`、`line` 等。
+照搬原型 `:root` 和 `[data-theme=dark]` 里的变量，放进 `ui/theme/Color.kt`，通过 `AppColors`（CompositionLocal）提供 Material 3 `ColorScheme` 之外的语义色：`good`、`warn`、`slow`、`crit`、`off`、图表系列色 `s1`~`s6`、`ink2`、`ink3`、`line` 等。

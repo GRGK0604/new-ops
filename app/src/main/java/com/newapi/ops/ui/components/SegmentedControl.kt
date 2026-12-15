@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,13 +29,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -42,12 +49,14 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.ChipCountTabularStyle
 import com.newapi.ops.ui.theme.Motion
@@ -122,6 +131,7 @@ fun FilterPillGroup(
     SlidingOptionTrack(
         options = options,
         counts = counts,
+        capsule = LocalCapsuleFirstLevel.current,
         selectedIndex = selectedIndex,
         onSelect = onSelect,
         modifier = modifier.height(30.dp),
@@ -159,8 +169,10 @@ private fun SlidingOptionTrack(
     itemSpacing: Dp,
     indicatorAlpha: (() -> Float)? = null,
     optionLayer: (GraphicsLayerScope.(index: Int) -> Unit)? = null,
+    capsule: CapsuleFirstLevel? = null,
 ) {
     if (options.isEmpty()) return
+    val itemPadding: Modifier = if (itemHorizontalPadding > 0.dp) Modifier.padding(horizontal = itemHorizontalPadding) else Modifier
     val bounds = remember(options.size) { mutableStateMapOf<Int, SegmentBounds>() }
     val trackState = remember(options.size) { SliderTrackState() }
     val activeBounds = if (selectedIndex in options.indices) bounds[selectedIndex] else null
@@ -194,8 +206,45 @@ private fun SlidingOptionTrack(
         trackState.isAnimating = false
     }
 
+    val baseLabelStyle = MaterialTheme.typography.labelLarge
+    val optionTextStyle = remember(baseLabelStyle, fontSize) {
+        baseLabelStyle.copy(
+            fontSize = fontSize,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+
+    // Content-sized options (filter pills) cap their label so one long group name ellipsizes instead of
+    // pushing everything else out of the capsule.
+    val labelModifier = if (equalWidth) Modifier else Modifier.widthIn(max = ChipLabelMaxWidth)
+
+    // First level of an ExpandableFilterStrip: report the text blocks so the strip can fit the floating capsule,
+    // and keep the content widths the cells measured, from which the on-screen positions are derived.
+    val contentWidths = remember(options.size) { IntArray(options.size) }
+    if (capsule != null) {
+        val density = LocalDensity.current
+        val textMeasurer = rememberTextMeasurer()
+        val blocks = remember(options, counts, optionTextStyle, density, textMeasurer) {
+            val labelMaxPx = with(density) { ChipLabelMaxWidth.toPx() }
+            val countGapPx = with(density) { CountGap.toPx() }
+            options.mapIndexed { index, label ->
+                val labelPx = textMeasurer.measure(label, optionTextStyle, maxLines = 1).size.width.toFloat()
+                    .coerceAtMost(labelMaxPx)
+                val count = counts?.getOrNull(index)
+                if (count == null) {
+                    labelPx
+                } else {
+                    labelPx + countGapPx + textMeasurer.measure(count.toString(), ChipCountTabularStyle).size.width
+                }
+            }
+        }
+        SideEffect {
+            if (capsule.pillBlocks != blocks) capsule.pillBlocks = blocks
+        }
+    }
+
     Box(modifier = modifier) {
-        if (selectedIndex in options.indices && trackState.initialized) {
+        if (capsule == null && selectedIndex in options.indices && trackState.initialized) {
             val shape = RoundedCornerShape(pillRadius)
             val shadowColor = if (pillShadow > 0.dp) Color.Black.copy(alpha = pillShadowAlpha) else Color.Transparent
             Box(
@@ -242,20 +291,33 @@ private fun SlidingOptionTrack(
             )
         }
 
-        val baseLabelStyle = MaterialTheme.typography.labelLarge
-        val optionTextStyle = remember(baseLabelStyle, fontSize) {
-            baseLabelStyle.copy(
-                fontSize = fontSize,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-
-        // Content-sized options (filter pills) cap their label so one long group name ellipsizes instead of
-        // pushing everything else out of the capsule.
-        val labelModifier = if (equalWidth) Modifier else Modifier.widthIn(max = ChipLabelMaxWidth)
-
+        val rowModifier = if (equalWidth) Modifier.fillMaxWidth().fillMaxHeight() else Modifier.fillMaxHeight()
         Row(
-            modifier = if (equalWidth) Modifier.fillMaxWidth().fillMaxHeight() else Modifier.fillMaxHeight(),
+            modifier = if (capsule == null) {
+                rowModifier
+            } else {
+                // The slider is drawn here, from the same geometry and in the same frame as the option text, so it
+                // never trails the text while the strip morphs between the full-width and capsule layouts.
+                val gapPx = with(LocalDensity.current) { itemSpacing.roundToPx() }
+                rowModifier.drawBehind {
+                    if (selectedIndex !in options.indices || !trackState.initialized) return@drawBehind
+                    val morph = capsule.morph
+                    val index = selectedIndex
+                    val left = { fit: CapsuleFit -> fitPillLeft(contentWidths, index, gapPx, fit) }
+                    val width = { fit: CapsuleFit -> fitPillWidth(contentWidths[index], fit) }
+                    val crossing = trackState.isAnimating || trackState.placedIndex != selectedIndex
+                    val x = if (crossing) trackState.leftAnim.value + morph.offset(left) else morph.visual(left)
+                    val w = if (crossing) trackState.widthAnim.value + morph.offset(width) else morph.visual(width)
+                    if (w <= 0f) return@drawBehind
+                    drawRoundRect(
+                        color = pillColor,
+                        topLeft = Offset(x, 0f),
+                        size = Size(w, size.height),
+                        cornerRadius = CornerRadius(pillRadius.toPx()),
+                        alpha = indicatorAlpha?.invoke()?.coerceIn(0f, 1f) ?: 1f,
+                    )
+                }
+            },
             horizontalArrangement = if (equalWidth || itemSpacing == 0.dp) {
                 Arrangement.Start
             } else {
@@ -272,58 +334,10 @@ private fun SlidingOptionTrack(
                     label = "slider_text_$index",
                 )
                 val semanticsDesc = if (count != null) "$label $count" else label
-                val cellModifier = Modifier
-                    .then(if (equalWidth) Modifier.weight(1f) else Modifier)
-                    .fillMaxHeight()
-                    .onGloballyPositioned { coords ->
-                        val next = SegmentBounds(
-                            leftPx = coords.positionInParent().x,
-                            widthPx = coords.size.width.toFloat(),
-                        )
-                        if (bounds[index] != next) {
-                            bounds[index] = next
-                        }
-                    }
-                    .keepVisibleWhenFloating(isSelected)
-                    .then(
-                        if (optionLayer != null) {
-                            Modifier.graphicsLayer { optionLayer(index) }
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clip(RoundedCornerShape(pillRadius))
-                    .then(
-                        if (equalWidth || pillShadow > 0.dp) {
-                            Modifier
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) { onSelect(index) }
-                                .then(
-                                    if (itemHorizontalPadding > 0.dp) {
-                                        Modifier.padding(horizontal = itemHorizontalPadding)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                        } else {
-                            Modifier
-                                .clickable { onSelect(index) }
-                                .padding(horizontal = itemHorizontalPadding)
-                        },
-                    )
-                    .clearAndSetSemantics {
-                        contentDescription = semanticsDesc
-                        role = Role.Tab
-                        selected = isSelected
-                        onClick { onSelect(index); true }
-                    }
-
-                Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
+                val optionContent: @Composable () -> Unit = {
                     if (count != null) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(CountGap),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -351,7 +365,144 @@ private fun SlidingOptionTrack(
                         )
                     }
                 }
+                if (capsule != null) {
+                    CapsuleOptionCell(
+                        index = index,
+                        isSelected = isSelected,
+                        semanticsDesc = semanticsDesc,
+                        onSelect = onSelect,
+                        pillRadius = pillRadius,
+                        itemSpacing = itemSpacing,
+                        morph = capsule.morph,
+                        contentWidths = contentWidths,
+                        onPositioned = { next -> if (bounds[index] != next) bounds[index] = next },
+                        optionLayer = optionLayer,
+                        content = optionContent,
+                    )
+                } else {
+                    val cellModifier = Modifier
+                        .then(if (equalWidth) Modifier.weight(1f) else Modifier)
+                        .fillMaxHeight()
+                        .onGloballyPositioned { coords ->
+                            val next = SegmentBounds(
+                                leftPx = coords.positionInParent().x,
+                                widthPx = coords.size.width.toFloat(),
+                            )
+                            if (bounds[index] != next) {
+                                bounds[index] = next
+                            }
+                        }
+                        .keepVisibleWhenFloating(isSelected)
+                        .then(
+                            if (optionLayer != null) {
+                                Modifier.graphicsLayer { optionLayer(index) }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clip(RoundedCornerShape(pillRadius))
+                        .then(
+                            if (equalWidth || pillShadow > 0.dp) {
+                                Modifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { onSelect(index) }
+                                    .then(itemPadding)
+                            } else {
+                                Modifier
+                                    .clickable { onSelect(index) }
+                                    .then(itemPadding)
+                            },
+                        )
+                        .clearAndSetSemantics {
+                            contentDescription = semanticsDesc
+                            role = Role.Tab
+                            selected = isSelected
+                            onClick { onSelect(index); true }
+                        }
+
+                    Box(modifier = cellModifier, contentAlignment = Alignment.Center) {
+                        optionContent()
+                    }
+                }
             }
+        }
+    }
+}
+
+/** Gap between an option's label and its count (the `Row` inside each option). */
+private val CountGap = 5.dp
+
+/**
+ * One option of a [FilterPillGroup] that is the first level of an [ExpandableFilterStrip].
+ *
+ * Laid out with the morph's [FitMorph.layoutFit] (which changes once per transition, never per frame): the content
+ * is measured at its normal size and the cell is as wide as the scaled content plus the fit's side padding. On screen
+ * the content is moved and scaled by a graphics layer to where [FitMorph.from] / [FitMorph.to] put it at the current
+ * progress. Touch target and ripple stay on the laid-out cell; the content is not clipped to it, so the label is
+ * never cut while the cell and the drawn position differ.
+ */
+@Composable
+private fun CapsuleOptionCell(
+    index: Int,
+    isSelected: Boolean,
+    semanticsDesc: String,
+    onSelect: (Int) -> Unit,
+    pillRadius: Dp,
+    itemSpacing: Dp,
+    morph: FitMorph,
+    contentWidths: IntArray,
+    onPositioned: (SegmentBounds) -> Unit,
+    optionLayer: (GraphicsLayerScope.(index: Int) -> Unit)?,
+    content: @Composable () -> Unit,
+) {
+    val gapPx = with(LocalDensity.current) { itemSpacing.roundToPx() }
+    Layout(
+        content = {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(pillRadius))
+                    .clickable { onSelect(index) },
+            )
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    // Left edge of the (unscaled) content inside the group, for a given fit.
+                    val contentLeft = { fit: CapsuleFit ->
+                        val c = contentWidths[index]
+                        fitPillLeft(contentWidths, index, gapPx, fit) + (fitPillWidth(c, fit) - c) / 2
+                    }
+                    translationX = morph.offset(contentLeft)
+                    val scale = lerp(morph.from.textScale, morph.to.textScale, morph.progress)
+                    scaleX = scale
+                    scaleY = scale
+                },
+            ) {
+                content()
+            }
+        },
+        modifier = Modifier
+            .fillMaxHeight()
+            .onGloballyPositioned { coords ->
+                onPositioned(SegmentBounds(leftPx = coords.positionInParent().x, widthPx = coords.size.width.toFloat()))
+            }
+            .keepVisibleWhenFloating(isSelected)
+            .then(if (optionLayer != null) Modifier.graphicsLayer { optionLayer(index) } else Modifier)
+            .clearAndSetSemantics {
+                contentDescription = semanticsDesc
+                role = Role.Tab
+                selected = isSelected
+                onClick { onSelect(index); true }
+            },
+    ) { measurables, constraints ->
+        val h = constraints.maxHeight
+        val contentPlaceable = measurables[1].measure(Constraints(maxHeight = h))
+        contentWidths[index] = contentPlaceable.width
+        val w = fitPillWidth(contentPlaceable.width, morph.layoutFit)
+        val touch = measurables[0].measure(Constraints.fixed(w, h))
+        layout(w, h) {
+            touch.place(0, 0)
+            contentPlaceable.place((w - contentPlaceable.width) / 2, ((h - contentPlaceable.height) / 2f).roundToInt())
         }
     }
 }

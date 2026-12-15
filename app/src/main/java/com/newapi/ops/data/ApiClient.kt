@@ -17,6 +17,8 @@ import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -45,11 +47,35 @@ val AppJson: Json = Json {
     isLenient = true
 }
 
-class ApiException(
+/**
+ * [errorMessage] 是响应体里 OpenAI 风格的嵌套错误 `{"error":{"message":…}}` 的原文（没有时为 null）。
+ * New-API 对不存在的 `/api/…` 路由走 Gin 的 NoRoute → `controller.RelayNotFound`，返回 404 和
+ * `{"error":{"message":"Invalid URL (GET /api/xxx)","type":"invalid_request_error"}}`，据此能把
+ * 「接口不存在」与业务上的 404 区分开（见 [isMissingRouteError]）。
+ */
+open class ApiException(
     override val message: String,
     val code: String? = null,
     val httpStatus: Int = 0,
+    val errorMessage: String? = null,
 ) : Exception(message)
+
+/** 响应体里嵌套错误 `error.message` 的原文；`error` 不是对象或没有 message 时为 null。 */
+internal fun nestedErrorMessage(root: JsonObject): String? =
+    ((root["error"] as? JsonObject)?.get("message") as? JsonPrimitive)?.contentOrNull
+
+/**
+ * 服务端没有 [path] 这个路由（旧版服务端）：404，且嵌套错误是 NoRoute 写的 `Invalid URL (METHOD /…path)`。
+ * 路径按结尾比较，站点挂在子路径下（反向代理不剥前缀）时同样成立；查询串不在其中（服务端用的是 `URL.Path`）。
+ * 业务上的 404（资源不存在）不带这段文字，不会被误判。
+ */
+fun isMissingRouteError(e: Throwable, path: String): Boolean {
+    if (e !is ApiException || e.httpStatus != 404) return false
+    val msg = e.errorMessage?.trim() ?: return false
+    if (!msg.startsWith("Invalid URL (") || !msg.endsWith(")")) return false
+    val target = msg.removePrefix("Invalid URL (").removeSuffix(")").substringAfter(' ', "").trimEnd('/')
+    return target.endsWith(path.trimEnd('/'))
+}
 
 data class RawApiResponse<T>(
     val data: T,
@@ -498,7 +524,9 @@ class ApiClient private constructor(
                 if (!res.isSuccessful || success == false) {
                     val errMsg = knownErrorCodeMessage(code)
                         ?: message.ifBlank { httpStatusMessage(httpStatus) }
-                    return@withContext Result.failure(ApiException(errMsg, code, httpStatus))
+                    return@withContext Result.failure(
+                        ApiException(errMsg, code, httpStatus, errorMessage = nestedErrorMessage(rootObj)),
+                    )
                 }
 
                 val dataElement: JsonElement? = if ("data" in rootObj) rootObj["data"] else rootObj

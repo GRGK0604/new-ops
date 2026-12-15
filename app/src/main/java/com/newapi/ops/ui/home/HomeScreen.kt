@@ -9,7 +9,11 @@ import com.newapi.ops.ui.components.TimeRangePickerHost
 import com.newapi.ops.ui.components.TimeRangeStrip
 import com.newapi.ops.ui.components.rememberTimeRangeStripState
 import androidx.compose.foundation.layout.Arrangement
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,6 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
@@ -71,7 +76,6 @@ import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.util.formatCompact
 import com.newapi.ops.util.formatNumber
 import com.newapi.ops.util.formatQuota
-import java.util.Locale
 
 /** 中英混排时（「Tokens」与「请求」）让各行文字在行高内居中，避免基线错位。 */
 internal val HomeCenteredLines = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
@@ -98,12 +102,23 @@ private val KpiValueStyle = TextStyle(
     lineHeight = 24.sp,
     fontFeatureSettings = "tnum",
 )
-private val MetaLineStyle = TextStyle(lineHeightStyle = HomeCenteredLines, fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = "tnum")
 private val BlockTitleStyle = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.sp)
 private val BlockCaptionStyle = TextStyle(lineHeightStyle = HomeCenteredLines, fontSize = 12.5.sp, lineHeight = 18.sp)
 private val NoteStyle = TextStyle(fontSize = 13.sp, lineHeight = 20.sp)
 
-private val KpiCellLabels = listOf("请求", "Tokens", "成功率")
+/** 大数下面一行四列：区间内的请求、Tokens，以及按区间分钟数平均的 RPM、TPM。 */
+private val KpiCellLabels = listOf("请求", "Tokens", "平均 RPM", "平均 TPM")
+private val KpiSkeletonWidths = listOf(52.dp, 56.dp, 30.dp, 40.dp)
+private val KpiCellGap = 8.dp
+/** 一行四列时列间空隙的下限；四列内容加上这些空隙放不下时退成两行。 */
+private val KpiMinGap = 16.dp
+
+/**
+ * 四列里最宽的数值：[formatCompact] 最多「999.9M」这样 6 个字符（RPM 不到一万时用千分位「9,999」，更窄）。
+ * 量一次这个样本的实际宽度来决定一行放不放得下四列；样本不随数据变，切换范围时版式不会跳。
+ */
+private const val KpiWidestValueSample = "888.8M"
+
 private const val BreakdownNoteEnterIndex = 6
 
 @Composable
@@ -148,18 +163,14 @@ fun HomeScreen(
 
     ScrollToTopOnChange(listState, listOf(uiState.range, uiState.customFromSec, uiState.customToSec))
 
-    // 各组件的占位 → 内容交叉过渡共用一个时钟；序号：KPI 0–5、趋势 6–7（或说明 6）、模型占比 8–11。
+    // 各组件的占位 → 内容交叉过渡共用一个时钟；序号：KPI 0–5、趋势 6–7（或说明 6）、模型占比 8 起。
     // 首屏和每次切换范围都会换一个新时钟，「占位 → 内容」的入场照常播一遍。
     val loaded = !uiState.isLoading
     val enter = key(uiState.placeholderEpoch) {
         rememberListEnterAnimation(uiState.isLoading, hasContent = uiState.usage != null)
     }
-    val window = uiState.window
-    // 加载中按正在请求的时间窗决定版式（「1 小时」没有趋势与占比）；加载完以数据为准。
-    val breakdown = when {
-        uiState.isLoading || uiState.usage == null -> if (window != null && window.unit == null) Breakdown.NeedsLongerRange else Breakdown.Available
-        else -> uiState.usage?.breakdown ?: Breakdown.Available
-    }
+    // 加载中先按有趋势与占比的版式画占位；加载完以数据为准（站点关了数据看板统计时换成一行说明）。
+    val breakdown = if (uiState.isLoading) Breakdown.Available else uiState.usage?.breakdown ?: Breakdown.Available
 
     FloatingBarScreen(
         title = "概览",
@@ -184,6 +195,7 @@ fun HomeScreen(
                 collapsedLabel = uiState.rangeChipLabel,
                 isActive = uiState.isNonDefaultRange,
                 onSelect = viewModel::selectRange,
+                presets = TimeRange.HomePresets,
             )
         },
         snackbarHost = if (showSnackbarHost) {
@@ -229,7 +241,8 @@ fun HomeScreen(
 
                     item(key = "model_share", contentType = "share") {
                         ModelShareSection(
-                            items = uiState.usage?.modelShares.orEmpty(),
+                            shares = uiState.usage?.modelShares.orEmpty(),
+                            metric = uiState.selectedMetric,
                             siteStatus = siteStatus,
                             loaded = loaded,
                             enter = enter,
@@ -264,8 +277,7 @@ fun HomeScreen(
 @Composable
 private fun BreakdownNote(breakdown: Breakdown, modifier: Modifier = Modifier) {
     val text = when (breakdown) {
-        Breakdown.NeedsLongerRange -> "Tokens、趋势和模型占比按整点小时汇总，1 小时内无法细分；选择 1 天或更长的范围即可查看。"
-        Breakdown.DataExportOff -> "站点未开启数据看板统计，暂无 Tokens、趋势和模型占比。"
+        Breakdown.DataExportOff -> "站点未开启数据看板统计，无法汇总该范围的用量；可在日志页查看明细。"
         Breakdown.Available -> return
     }
     Text(
@@ -279,8 +291,9 @@ private fun BreakdownNote(breakdown: Breakdown, modifier: Modifier = Modifier) {
 }
 
 /**
- * 原型 `.kpi`：34sp 大数、时间范围行，下面三列 `.kpis` 和一行 `.meta-line`。无卡片。
- * 结构（三列标签、行距）只画一份、始终在场；占位 ↔ 内容的交叉过渡只发生在各个数值位上，
+ * 原型 `.kpi`：34sp 大数、时间范围行，下面一行四列 `.kpis`：请求、RPM、Tokens、TPM。无卡片。
+ * 手机宽度下四列排得开；字号调得很大、一行放不下最宽的数值时改成两行两列（请求、RPM / Tokens、TPM）。
+ * 结构（列标签、行距）只画一份、始终在场；占位 ↔ 内容的交叉过渡只发生在各个数值位上，
  * 切换时间范围重播过渡时，标签不会出现两份叠在一起。之后数值变化逐位滚动。
  */
 @Composable
@@ -299,7 +312,11 @@ private fun HeroKpiSection(
     val density = LocalDensity.current
     val bigH = with(density) { KpiBigStyle.lineHeight.toDp() }
     val windowH = with(density) { KpiWindowStyle.lineHeight.toDp() }
-    val metaH = with(density) { MetaLineStyle.lineHeight.toDp() }
+    val valueH = with(density) { KpiValueStyle.lineHeight.toDp() }
+    val textMeasurer = rememberTextMeasurer()
+    val widestValue = remember(textMeasurer, density) {
+        with(density) { textMeasurer.measure(KpiWidestValueSample, KpiValueStyle, maxLines = 1).size.width.toDp() }
+    }
     val loadingSemantics = if (loaded) Modifier else Modifier.clearAndSetSemantics { contentDescription = "正在加载" }
     // 没有标签行：大数直接接在选择条下面，选择条本身就说明了范围；读屏文本里补上范围。
     Column(
@@ -346,26 +363,35 @@ private fun HeroKpiSection(
                 )
             },
         )
-        // 三列固定等高标签槽位顶对齐，避免拉丁字母「Tokens」与汉字「请求 / 成功率」基线差异导致整列下移。
-        Row(
+        // 各列固定等高标签槽位顶对齐，避免拉丁字母「Tokens」与汉字「请求」基线差异导致整列下移。
+        // 四列各占一个固定槽位：槽宽 = max(标签宽, 最宽数值「888.8M」宽)，任何数值都装得下；
+        // 槽位之间的空隙相等（首列贴左、末列贴右）。槽位的位置只由标签和样本算出，由 [KpiSlotRow] 直接摆放，
+        // 不读子项量出来的宽度：占位条换成数字、切换范围、数字变长变短时，标签和数值都不会挪。
+        val values = listOf(texts.requests, texts.tokens, texts.rpm, texts.tpm)
+        val slotWidths = remember(textMeasurer, density, widestValue) {
+            KpiCellLabels.map {
+                val label = with(density) { textMeasurer.measure(it, KpiSmallLabelStyle, maxLines = 1).size.width.toDp() }
+                maxOf(label, widestValue)
+            }
+        }
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 20.dp),
-            verticalAlignment = Alignment.Top,
         ) {
-            val values = listOf(texts.requests, texts.tokens, texts.successRate)
-            KpiCellLabels.forEachIndexed { i, label ->
+            // 槽位不随数据变，所以一行还是两行也只取决于屏宽和字号，切换范围时不会跳。
+            val oneRow = slotWidths.fold(0.dp) { acc, w -> acc + w } + KpiMinGap * (KpiCellLabels.size - 1) <= maxWidth
+            val cell: @Composable (Int, Modifier) -> Unit = { i, cellModifier ->
                 KpiStatCell(
-                    label = label,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clearAndSetSemantics { contentDescription = texts.cellDescriptions[i] },
+                    label = KpiCellLabels[i],
+                    valueHeight = valueH,
+                    modifier = cellModifier.clearAndSetSemantics { contentDescription = texts.cellDescriptions[i] },
                 ) {
                     SkeletonSwap(
                         loaded = loaded,
                         enter = enter,
                         skeleton = {
-                            SkeletonBar(rememberShimmerPhase(), lineHeight = 24.dp, barHeight = 14.dp, width = (56 - i * 6).dp, modifier = Modifier.skeletonOut(enter, 2 + i))
+                            SkeletonBar(rememberShimmerPhase(), lineHeight = valueH, barHeight = 14.dp, width = KpiSkeletonWidths[i], modifier = Modifier.skeletonOut(enter, 2 + i))
                         },
                         content = {
                             RollingNumber(text = values[i], color = colors.ink, style = KpiValueStyle, modifier = Modifier.staggerIn(enter, 2 + i))
@@ -373,25 +399,51 @@ private fun HeroKpiSection(
                     )
                 }
             }
+            if (oneRow) {
+                KpiSlotRow(slotWidths = slotWidths, modifier = Modifier.fillMaxWidth()) {
+                    KpiCellLabels.indices.forEach { i -> cell(i, Modifier) }
+                }
+            } else {
+                // 字号调得很大、一行放不下时：两行两列等宽（weight 只看父宽，同样不随内容变）。
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    KpiCellLabels.indices.chunked(2).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(KpiCellGap),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            row.forEach { i -> cell(i, Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
         }
-        SkeletonSwap(
-            loaded = loaded,
-            enter = enter,
-            modifier = Modifier.padding(top = 12.dp).height(metaH),
-            skeleton = {
-                SkeletonBar(rememberShimmerPhase(), lineHeight = metaH, barHeight = 9.dp, width = 112.dp, modifier = Modifier.skeletonOut(enter, 5))
-            },
-            content = {
-                RollingNumber(
-                    text = texts.meta,
-                    color = colors.ink3,
-                    style = MetaLineStyle,
-                    modifier = Modifier
-                        .staggerIn(enter, 5)
-                        .clearAndSetSemantics { contentDescription = texts.metaDescription },
-                )
-            },
-        )
+    }
+}
+
+/**
+ * 把子项摆进固定槽位：第 i 个子项的左边界只由 [slotWidths] 和父宽决定（首槽贴左、末槽贴右、槽间空隙相等），
+ * 子项按槽宽定宽测量，测出来的尺寸不参与定位。
+ */
+@Composable
+private fun KpiSlotRow(slotWidths: List<Dp>, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val slots = slotWidths.map { it.roundToPx() }
+        val width = constraints.maxWidth
+        val gap = if (slots.size > 1) ((width - slots.sum()).coerceAtLeast(0)) / (slots.size - 1).toFloat() else 0f
+        val placeables = measurables.mapIndexed { i, m ->
+            m.measure(Constraints(minWidth = slots[i], maxWidth = slots[i], minHeight = 0, maxHeight = constraints.maxHeight))
+        }
+        val height = placeables.maxOfOrNull { it.height } ?: 0
+        layout(width, height) {
+            var x = 0f
+            placeables.forEachIndexed { i, p ->
+                // 末槽贴右，避免累积取整让最后一列差一个像素。
+                val left = if (i == placeables.lastIndex) width - slots[i] else x.roundToInt()
+                p.placeRelative(left, 0)
+                x += slots[i] + gap
+            }
+        }
     }
 }
 
@@ -416,11 +468,10 @@ private class HeroTexts(
     val windowText: String,
     val windowDescription: String,
     val requests: String,
+    val rpm: String,
     val tokens: String,
-    val successRate: String,
+    val tpm: String,
     val cellDescriptions: List<String>,
-    val meta: String,
-    val metaDescription: String,
 ) {
     companion object {
         fun from(state: HomeState, siteStatus: SiteStatus?): HeroTexts {
@@ -429,28 +480,25 @@ private class HeroTexts(
             val spend = usage?.spendQuota?.let { formatQuota(it, siteStatus) } ?: "—"
             val requests = usage?.requests?.let(::formatCompact) ?: "—"
             val tokens = usage?.tokens?.let(::formatCompact) ?: "—"
-            val successRate = usage?.successRate?.let {
-                String.format(Locale.US, "%.1f%%", it).replace(".0%", "%")
-            } ?: "—"
-            val tokensDescription = when {
-                usage?.tokens != null -> "Tokens $tokens"
-                usage?.breakdown == Breakdown.NeedsLongerRange -> "Tokens 无数据，按小时汇总，1 小时内无法统计"
-                else -> "Tokens 无数据"
-            }
-            // RPM / TPM 是服务端最近 60 秒的实时值，与所选范围无关；界面只写「RPM · TPM」，读屏补上口径。
-            val rpm = usage?.rpm?.let(::formatNumber) ?: "—"
-            val tpm = usage?.tpm?.let(::formatCompact) ?: "—"
+            val tokensDescription = if (usage?.tokens != null) "Tokens $tokens" else "Tokens 无数据"
+            // 平均 RPM / TPM = 区间内请求数、Tokens ÷ 区间分钟数；保证四列里最宽的值不超过「999.9M」。
+            val rpm = usage?.avgRpm?.let(::formatAverageRate) ?: "—"
+            val tpm = usage?.avgTpm?.let(::formatAverageRate) ?: "—"
             return HeroTexts(
                 spend = spend,
                 spendDescription = "${rangeWord}${if (state.isAdmin) "全站" else ""}消耗 $spend",
                 windowText = state.windowText,
                 windowDescription = "统计时段 ${state.windowText.replace(" – ", " 至 ")}",
                 requests = requests,
+                rpm = rpm,
                 tokens = tokens,
-                successRate = successRate,
-                cellDescriptions = listOf("请求 $requests", tokensDescription, "成功率 $successRate"),
-                meta = "RPM $rpm · TPM $tpm",
-                metaDescription = "实时速率，最近 60 秒：RPM $rpm，TPM $tpm",
+                tpm = tpm,
+                cellDescriptions = listOf(
+                    "请求 $requests",
+                    tokensDescription,
+                    "平均 RPM $rpm，即所选时段内平均每分钟请求数",
+                    "平均 TPM $tpm，即所选时段内平均每分钟 Tokens",
+                ),
             )
         }
     }
@@ -459,6 +507,7 @@ private class HeroTexts(
 @Composable
 private fun KpiStatCell(
     label: String,
+    valueHeight: Dp,
     modifier: Modifier = Modifier,
     value: @Composable () -> Unit,
 ) {
@@ -467,23 +516,27 @@ private fun KpiStatCell(
         Box(modifier = Modifier.height(18.dp), contentAlignment = Alignment.CenterStart) {
             Text(text = label, color = colors.ink2, style = KpiSmallLabelStyle)
         }
-        Box(modifier = Modifier.height(24.dp), contentAlignment = Alignment.CenterStart) {
+        Box(modifier = Modifier.height(valueHeight), contentAlignment = Alignment.CenterStart) {
             value()
         }
     }
 }
 
-/** 区块标题行 `.bh`：15sp / 600，可带一段 ink3 说明（如「按小时」），右侧可放切换或链接；区块之间留 40dp（`.block`）。 */
+/**
+ * 区块标题行 `.bh`：15sp / 600，可带一段 ink3 说明（如「按小时」），右侧可放切换或链接；
+ * 区块之间默认留 40dp（`.block`），紧跟 KPI 的趋势区块收紧一些（[topPadding]）。
+ */
 @Composable
 internal fun BlockHeader(
     title: String,
     caption: String? = null,
+    topPadding: Dp = 40.dp,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 4.dp, end = 4.dp, top = 40.dp, bottom = 10.dp)
+            .padding(start = 4.dp, end = 4.dp, top = topPadding, bottom = 10.dp)
             .heightIn(min = 24.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -502,4 +555,11 @@ internal fun BlockHeader(
         }
         trailing?.invoke()
     }
+}
+
+/** 平均速率：不到 10 保留一位小数（去掉「.0」），一万以下用千分位整数，再大用缩写。 */
+internal fun formatAverageRate(value: Double): String = when {
+    value < 10.0 -> String.format(java.util.Locale.US, "%.1f", value).removeSuffix(".0")
+    value < 10_000.0 -> formatNumber(Math.round(value))
+    else -> formatCompact(Math.round(value))
 }

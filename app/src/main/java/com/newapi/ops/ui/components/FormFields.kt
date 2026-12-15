@@ -133,6 +133,8 @@ fun Modifier.inputOutline(
 /**
  * 原型 `.input`：48dp 高、12dp 圆角、16sp；多行时最小 84dp。可选标签、提示 / 错误文案。
  * [isError] 允许仅高亮红框而由外部单独显示错误说明；[bringIntoView] 用于校验出错时把这一项滚进视口。
+ * [keepInViewWhileEditing] 为 true 时，聚焦后把标签、输入框和下方提示 / 错误一起滚到键盘与吸底按钮栏上方
+ *（见 [keepInViewWhileEditing]）；只用于单行输入框，多行输入框可能比可见区域还高。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -153,6 +155,7 @@ fun FormTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     focusRequester: FocusRequester? = null,
     bringIntoView: BringIntoViewRequester? = null,
+    keepInViewWhileEditing: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
@@ -164,7 +167,8 @@ fun FormTextField(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (bringIntoView != null) Modifier.bringIntoViewRequester(bringIntoView) else Modifier),
+            .then(if (bringIntoView != null) Modifier.bringIntoViewRequester(bringIntoView) else Modifier)
+            .then(if (keepInViewWhileEditing) Modifier.keepInViewWhileEditing() else Modifier),
     ) {
         if (label != null) FieldLabel(label)
         BasicTextField(

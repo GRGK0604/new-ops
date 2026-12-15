@@ -192,4 +192,28 @@ class PageSessionTest {
         assertFalse(hasMorePages(lastRawCount = 20, loadedRaw = 21, total = 21))
         assertFalse(hasMorePages(lastRawCount = 0, loadedRaw = 20, total = 100))
     }
+
+    @Test
+    fun cancelDropsInFlightFirstPageAndBlocksAppend() {
+        reload("a")
+        complete("a", 1, listOf(1, 2), total = 4)
+        assertTrue(session.canAppend)
+
+        // 另一个会话接管列表：在途首屏的结果不再提交，已展示的游标作废。
+        reload("b")
+        session.cancel()
+        complete("b", 1, listOf(9), total = 1)
+        assertEquals(1, loaded.size)
+        assertFalse(session.canAppend)
+        assertNull(session.shownQuery)
+
+        loadMore()
+        assertFalse(fetched.contains("a" to 2))
+
+        // 之后重新提交查询照常工作。
+        reload("a")
+        complete("a", 1, listOf(1), total = 1)
+        assertEquals(2, loaded.size)
+        assertEquals("a", session.shownQuery)
+    }
 }
