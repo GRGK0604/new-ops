@@ -215,7 +215,7 @@ class HomeViewModel(
         if (gen != requestGeneration) return@coroutineScope
         // 先确认这次请求仍是最新一代，再写共享缓存，避免旧请求的资料覆盖新的。
         if (freshUser != null) {
-            container.siteStore.updateUser(site.id, freshUser)
+            container.siteStore.updateUser(site.id, session.sessionVersion, freshUser)
         }
 
         val canWriteNotice = noticeGen == noticeGeneration && parsedNotice != null

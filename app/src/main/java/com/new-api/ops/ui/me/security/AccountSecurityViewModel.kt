@@ -98,14 +98,13 @@ class AccountSecurityViewModel(
     fun revokeSession(session: Session) {
         if (session.sid in _state.value.revokingSids) return
         // 按登录代次而不是凭证比对：请求途中的正常续期会轮换凭证，但不改代次。
-        val sessionVersion = container.siteStore.getSite(siteId)?.sessionVersion
+        val sessionVersion = this.session.sessionVersion
         viewModelScope.launch {
             _state.update { it.copy(revokingSids = it.revokingSids + session.sid) }
             try {
                 val res = apis.selfApi.revokeSession(session.sid)
                 if (res.current || session.current) {
-                    val cleared = sessionVersion != null &&
-                        container.siteStore.clearSessionIfVersion(siteId, sessionVersion)
+                    val cleared = container.siteStore.clearSession(siteId, sessionVersion)
                     val stillLoggedIn = container.siteStore.getSite(siteId)?.isLoggedIn == true
                     if (cleared || !stillLoggedIn) {
                         emitMessage("已退出当前设备会话")

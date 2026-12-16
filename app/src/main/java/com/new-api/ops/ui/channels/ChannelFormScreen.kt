@@ -50,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -64,6 +66,7 @@ import com.newapi.ops.ui.components.ConfirmDialog
 import com.newapi.ops.ui.components.ErrorState
 import com.newapi.ops.ui.components.FormNote
 import com.newapi.ops.ui.components.MessageEffect
+import com.newapi.ops.ui.components.SavingDialog
 import com.newapi.ops.ui.components.SelectableChip
 import com.newapi.ops.ui.components.Stepper
 import com.newapi.ops.ui.components.StickyBottomActionBar
@@ -94,6 +97,8 @@ fun ChannelFormScreen(
     val uiState by viewModel.state.collectAsStateWithLifecycle()
     val colors = AppTheme.colors
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scrollState = rememberScrollState()
     val scrolled by remember(scrollState) { derivedStateOf { scrollState.value > 4 } }
 
@@ -129,7 +134,8 @@ fun ChannelFormScreen(
     }
 
     fun attemptBack() {
-        if (uiState.hasUnsavedChanges && !uiState.isSaving) {
+        if (uiState.isSaving) return
+        if (uiState.hasUnsavedChanges) {
             showDiscardConfirm = true
         } else {
             onBack()
@@ -145,6 +151,7 @@ fun ChannelFormScreen(
     }
 
     MessageEffect(uiState.message, snackbarHostState, viewModel::clearMessage, viewModel::onMessageAction)
+    if (uiState.isSaving) SavingDialog()
 
     val hasBottomBar = !uiState.isLoading && uiState.loadError == null
     SubPageScaffold(
@@ -159,7 +166,11 @@ fun ChannelFormScreen(
                 StickyBottomActionBar(
                     text = if (uiState.isEdit) "保存" else "创建",
                     loading = uiState.isSaving,
-                    onClick = viewModel::save,
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        viewModel.save()
+                    },
                 )
             }
         } else {

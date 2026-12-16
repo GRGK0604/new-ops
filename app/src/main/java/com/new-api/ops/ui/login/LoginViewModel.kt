@@ -90,33 +90,25 @@ class LoginViewModel(
     )
 
     fun onUrlChange(value: String) {
-        _state.update { it.copy(urlInput = value, error = null) }
+        if (_state.value.step != LoginStep.SiteUrl || _state.value.isLoading) return
+        _state.value = LoginUiState(urlInput = value)
     }
 
     fun onUsernameChange(value: String) {
-        _state.update { it.copy(username = value, error = null) }
+        _state.update { if (it.step == LoginStep.Credentials) it.copy(username = value, error = null) else it }
     }
 
     fun onPasswordChange(value: String) {
-        _state.update { it.copy(password = value, error = null) }
+        _state.update { if (it.step == LoginStep.Credentials) it.copy(password = value, error = null) else it }
     }
 
     fun onTwoFaCodeChange(value: String) {
-        _state.update { it.copy(twoFaCode = value, error = null) }
+        _state.update { if (it.step == LoginStep.TwoFactor) it.copy(twoFaCode = value, error = null) else it }
     }
 
     fun editSiteUrl() {
         cancelAttempt()
-        _state.update {
-            it.copy(
-                step = LoginStep.SiteUrl,
-                isLoading = false,
-                error = null,
-                twoFaCode = "",
-                flowToken = "",
-                twoFaUnavailableReason = null,
-            )
-        }
+        _state.update { LoginUiState(urlInput = it.urlInput) }
     }
 
     fun backToCredentials() {
@@ -134,6 +126,7 @@ class LoginViewModel(
     }
 
     fun connectSite() {
+        if (_state.value.step != LoginStep.SiteUrl || _state.value.isLoading) return
         val normalized = normalizeBaseUrl(_state.value.urlInput)
         if (normalized.isBlank()) {
             _state.update { it.copy(error = "请输入站点地址") }
@@ -149,12 +142,11 @@ class LoginViewModel(
                 val status = container.authApi.getStatus(normalized)
                 if (!isCurrent(attempt)) return@startAttempt
                 _state.update {
-                    it.copy(
+                    LoginUiState(
+                        urlInput = it.urlInput,
                         step = LoginStep.Credentials,
                         normalizedUrl = normalized,
                         siteStatus = status,
-                        isLoading = false,
-                        error = null,
                     )
                 }
             } catch (e: CancellationException) {
@@ -168,6 +160,7 @@ class LoginViewModel(
 
     fun submitLogin() {
         val current = _state.value
+        if (current.step != LoginStep.Credentials || current.isLoading || current.loginCompleted) return
         val username = current.username.trim()
         val password = current.password
         if (current.isTurnstileBlocked) {
@@ -219,6 +212,7 @@ class LoginViewModel(
 
     fun submitTwoFactor() {
         val current = _state.value
+        if (current.step != LoginStep.TwoFactor || current.isLoading || current.loginCompleted) return
         val code = current.twoFaCode.trim()
         if (code.isBlank()) {
             _state.update { it.copy(error = "请输入两步验证码或备份码") }
@@ -263,6 +257,7 @@ class LoginViewModel(
             _state.update {
                 it.copy(
                     step = LoginStep.TwoFactor,
+                    password = "",
                     flowToken = result.flowToken.orEmpty(),
                     twoFaCode = "",
                     twoFaUnavailableReason = unavailableReason,
@@ -303,16 +298,16 @@ class LoginViewModel(
         )
         // 持久化前再确认一次：用户可能已在这期间返回。
         if (!isCurrent(attempt)) return
-        val saved = container.siteStore.upsertSite(site, select = true)
+        val saved = container.siteStore.upsertSite(site)
+        _state.update { LoginUiState(urlInput = it.urlInput, loginCompleted = true) }
         if (status != null) {
             container.cacheStatus(saved.id, status)
         }
         if (saved.user == null) {
-            runSuspendCatching { SiteApis(saved.id, container).authApi.getSelf() }.onSuccess { user ->
-                container.siteStore.updateUser(saved.id, user)
+            runSuspendCatching { SiteApis(saved.id, saved.sessionVersion, container).authApi.getSelf() }.onSuccess { user ->
+                container.siteStore.updateUser(saved.id, saved.sessionVersion, user)
             }
         }
-        _state.update { it.copy(isLoading = false, error = null, loginCompleted = true) }
     }
 
     companion object {

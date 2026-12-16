@@ -97,7 +97,12 @@ fun LoginScreen(
         onBack = when {
             state.step == LoginStep.TwoFactor -> viewModel::backToCredentials
             state.step == LoginStep.Credentials -> viewModel::editSiteUrl
-            canNavigateBack -> onBack
+            canNavigateBack -> {
+                {
+                    viewModel.editSiteUrl()
+                    onBack()
+                }
+            }
             else -> null
         },
     ) { innerPadding ->
@@ -122,7 +127,10 @@ fun LoginScreen(
                             savedLoggedInSites = loggedInSites,
                             onUrlChange = viewModel::onUrlChange,
                             onConnect = viewModel::connectSite,
-                            onSelectSite = onSelectExistingSite,
+                            onSelectSite = { id ->
+                                viewModel.editSiteUrl()
+                                onSelectExistingSite(id)
+                            },
                         )
                     }
                     LoginStep.Credentials -> CredentialsStep(

@@ -64,7 +64,7 @@ class ChannelApi(private val client: ApiClient) {
         client.post<ChannelBatchStatusRequest, Int?>(
             path = "/api/channel/status/batch",
             body = ChannelBatchStatusRequest(ids = ids, status = status),
-        ) ?: ids.size
+        ) ?: 0
 
     suspend fun delete(id: Long) {
         client.delete<Unit>("/api/channel/$id")
@@ -74,7 +74,7 @@ class ChannelApi(private val client: ApiClient) {
         client.post<ChannelBatchIdsRequest, Int?>(
             path = "/api/channel/batch",
             body = ChannelBatchIdsRequest(ids),
-        ) ?: ids.size
+        ) ?: 0
 
     suspend fun deleteDisabled(): Int =
         client.delete<Int?>("/api/channel/disabled") ?: 0

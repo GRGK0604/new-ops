@@ -789,6 +789,7 @@ class ChannelFormViewModel(
         val modelsCsv = models.joinToString(",")
         val groupCsv = groups.joinToString(",")
         val autoBanInt = if (cur.autoBan) 1 else 0
+        val submittedSnapshot = cur.currentSnapshot()
 
         viewModelScope.launch {
             _state.update { it.copy(isSaving = true, errors = FormErrors()) }
@@ -815,7 +816,7 @@ class ChannelFormViewModel(
                     _state.update {
                         it.copy(
                             isSaving = false,
-                            initialSnapshot = it.currentSnapshot(),
+                            initialSnapshot = submittedSnapshot,
                             savedMessage = "已保存渠道 #$channelId",
                         )
                     }
@@ -857,7 +858,7 @@ class ChannelFormViewModel(
                     _state.update {
                         it.copy(
                             isSaving = false,
-                            initialSnapshot = it.currentSnapshot(),
+                            initialSnapshot = submittedSnapshot,
                             savedMessage = msg,
                         )
                     }

@@ -316,7 +316,7 @@ fun LogsScreen(
                         item(key = section.key, contentType = "hour_header") {
                             SectionHeader(
                                 title = section.title,
-                                modifier = animateListItem().staggerIn(listEnter, headerIdx),
+                                modifier = Modifier.animateListItem(this).staggerIn(listEnter, headerIdx),
                                 rightText = section.rightSummaryText,
                                 expanded = isExpanded,
                                 onToggle = { viewModel.toggleSection(section.key) },
@@ -334,7 +334,7 @@ fun LogsScreen(
                                 AuditRow(
                                     item = item,
                                     onClick = { onOpenAuditDetail(item.uniqueKey) },
-                                    modifier = animateListItem().staggerIn(listEnter, baseRowIdx + itemIdx),
+                                    modifier = Modifier.animateListItem(this).staggerIn(listEnter, baseRowIdx + itemIdx),
                                 )
                             }
                         }
@@ -349,7 +349,7 @@ fun LogsScreen(
                     ) {
                         SectionHeader(
                             title = section.title,
-                            modifier = animateListItem().staggerIn(listEnter, headerIdx),
+                            modifier = Modifier.animateListItem(this).staggerIn(listEnter, headerIdx),
                             rightText = section.rightSummaryText,
                             expanded = isExpanded,
                             onToggle = { viewModel.toggleSection(section.key) },
@@ -371,7 +371,7 @@ fun LogsScreen(
                                 completionPainter = completionPainter,
                                 cachePainter = cachePainter,
                                 onClick = { onOpenDetail(item.uniqueKey) },
-                                modifier = animateListItem().staggerIn(listEnter, baseRowIdx + itemIdx),
+                                modifier = Modifier.animateListItem(this).staggerIn(listEnter, baseRowIdx + itemIdx),
                             )
                         }
                     }

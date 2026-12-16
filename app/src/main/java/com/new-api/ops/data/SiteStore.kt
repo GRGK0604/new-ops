@@ -1,6 +1,7 @@
 package com.newapi.ops.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.newapi.ops.data.model.SelfUser
 import com.newapi.ops.data.model.Site
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,13 @@ class SiteStore(
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val lock = Any()
+    private val cipher = SiteSessionCipher(json)
+    private val _storageWarning = MutableStateFlow<String?>(null)
+    val storageWarning = _storageWarning.asStateFlow()
+
+    fun clearStorageWarning() {
+        _storageWarning.value = null
+    }
 
     private val _sites = MutableStateFlow(loadSites())
     val sites: StateFlow<List<Site>> = _sites.asStateFlow()
@@ -38,7 +46,7 @@ class SiteStore(
         sites.map { list -> list.firstOrNull { it.id == siteId } }
             .stateIn(scope, SharingStarted.Eagerly, getSite(siteId))
 
-    fun upsertSite(site: Site, select: Boolean = true): Site = synchronized(lock) {
+    fun upsertSite(site: Site): Site = synchronized(lock) {
         val current = _sites.value.toMutableList()
         val existingIndex = current.indexOfFirst { it.id == site.id }
         val saved = if (existingIndex >= 0) {
@@ -48,39 +56,34 @@ class SiteStore(
         } else {
             site.copy(sessionVersion = 1L).also { current.add(it) }
         }
-        val targetId = if (select) saved.id else (_currentSite.value?.id ?: saved.id)
-        persist(current, targetId)
+        persist(current, saved.id)
         saved
     }
 
-    fun updateSite(siteId: String, transform: (Site) -> Site): Site? = synchronized(lock) {
+    fun updateSite(siteId: String, sessionVersion: Long, transform: (Site) -> Site?): Site? = synchronized(lock) {
         val current = _sites.value.toMutableList()
         val index = current.indexOfFirst { it.id == siteId }
-        if (index < 0) return null
-        val updated = transform(current[index])
+        if (index < 0 || !isSameSession(current[index], sessionVersion)) return null
+        val updated = transform(current[index]) ?: return null
+        if (updated == current[index]) return updated
         current[index] = updated
         persist(current, _currentSite.value?.id)
         updated
     }
 
     fun updateSession(
-        siteId: String,
+        expected: Site,
         accessToken: String,
         accessExpiresAt: Long,
         refreshCookie: String? = null,
         sessionSid: String? = null,
         sessionExpiresAt: Long? = null,
         user: SelfUser? = null,
-        expectedRefreshCookie: String? = null,
-        expectedAccessToken: String? = null,
-    ): Site? = synchronized(lock) {
-        val current = _sites.value.toMutableList()
-        val index = current.indexOfFirst { it.id == siteId }
-        if (index < 0) return null
-        val site = current[index]
-        if (expectedRefreshCookie != null && site.refreshCookie != expectedRefreshCookie) return null
-        if (expectedAccessToken != null && site.accessToken != expectedAccessToken) return null
-        val updated = site.copy(
+    ): Site? = updateSite(expected.id, expected.sessionVersion) { site ->
+        if (site.refreshCookie != expected.refreshCookie || site.accessToken != expected.accessToken) {
+            return@updateSite null
+        }
+        site.copy(
             accessToken = accessToken,
             accessExpiresAt = accessExpiresAt,
             refreshCookie = refreshCookie?.takeIf { it.isNotBlank() } ?: site.refreshCookie,
@@ -88,23 +91,21 @@ class SiteStore(
             sessionExpiresAt = sessionExpiresAt?.takeIf { it > 0L } ?: site.sessionExpiresAt,
             user = user ?: site.user,
         )
-        current[index] = updated
-        persist(current, _currentSite.value?.id)
-        updated
     }
 
-    fun updateUser(siteId: String, user: SelfUser): Site? = updateSite(siteId) {
+    fun updateUser(siteId: String, sessionVersion: Long, user: SelfUser): Site? = updateSite(siteId, sessionVersion) {
         it.copy(user = user)
     }
 
     /** 只改当前用户资料里的显示名，其余字段保持锁内的最新值。 */
-    fun updateDisplayName(siteId: String, displayName: String): Site? = updateSite(siteId) { site ->
+    fun updateDisplayName(siteId: String, sessionVersion: Long, displayName: String): Site? = updateSite(siteId, sessionVersion) { site ->
         val user = site.user ?: return@updateSite site
         site.copy(user = user.copy(displayName = displayName))
     }
 
     fun clearSession(
         siteId: String,
+        sessionVersion: Long,
         expectedRefreshCookie: String? = null,
         expectedAccessToken: String? = null,
     ): Boolean = synchronized(lock) {
@@ -112,30 +113,12 @@ class SiteStore(
         val index = current.indexOfFirst { it.id == siteId }
         if (index < 0) return false
         val site = current[index]
-        if (!site.isLoggedIn) return false
+        if (!isSameSession(site, sessionVersion)) return false
         if (expectedRefreshCookie != null && site.refreshCookie != expectedRefreshCookie) return false
         if (expectedAccessToken != null && site.accessToken != expectedAccessToken) return false
-        current[index] = site.copy(
-            accessToken = "",
-            accessExpiresAt = 0L,
-            refreshCookie = "",
-            sessionSid = "",
-            sessionExpiresAt = 0L,
-            user = null,
-            sessionVersion = site.sessionVersion + 1L,
-        )
+        current[index] = site.metadata().copy(sessionVersion = site.sessionVersion + 1L)
         persist(current, _currentSite.value?.id)
         true
-    }
-
-    /**
-     * 只在站点仍是 [sessionVersion] 这一代登录时清除会话。正常续期不改代次，所以请求途中发生的
-     * 令牌轮换不影响清除；重新登录或已被别处清除时代次已变，返回 false，不会误伤新会话。
-     */
-    fun clearSessionIfVersion(siteId: String, sessionVersion: Long): Boolean = synchronized(lock) {
-        val site = _sites.value.firstOrNull { it.id == siteId } ?: return false
-        if (!isSameSession(site, sessionVersion)) return false
-        clearSession(siteId)
     }
 
     fun selectSite(siteId: String) = synchronized(lock) {
@@ -156,19 +139,56 @@ class SiteStore(
 
     private fun persist(list: List<Site>, currentId: String?) {
         val resolved = resolveCurrent(list, currentId)
-        val encoded = json.encodeToString(list)
-        prefs.edit()
-            .putString(KEY_SITES, encoded)
-            .putString(KEY_CURRENT_SITE_ID, resolved?.id)
-            .remove("site_secrets_enc")
-            .apply()
+        writeSites(list, resolved?.id, _sites.value)
         _sites.value = list
         _currentSite.value = resolved
     }
 
+    private fun Site.metadata() = Site(id = id, name = name, baseUrl = baseUrl, version = version, sessionVersion = sessionVersion)
+
+    /** 元数据和密文同时提交。切站和刷新公开信息不重新加密其他站点。 */
+    private fun writeSites(list: List<Site>, currentId: String?, previous: List<Site>) {
+        val old = previous.associateBy { it.id }
+        prefs.edit {
+            putString(KEY_SITES, json.encodeToString(list.map { it.metadata() }))
+            putString(KEY_CURRENT_SITE_ID, currentId)
+            remove("site_secrets_enc")
+            for (id in old.keys - list.map { it.id }.toSet()) remove(SESSION_PREFIX + id)
+            for (site in list) {
+                if (site == old[site.id]) continue
+                val key = SESSION_PREFIX + site.id
+                if (!site.isLoggedIn) {
+                    remove(key)
+                    continue
+                }
+                try {
+                    putString(key, cipher.encrypt(site))
+                } catch (_: Exception) {
+                    // 不回退到明文，也不让旧凭证在重启后复活。
+                    remove(key)
+                    _storageWarning.value = "设备无法加密保存登录信息，重启后需重新登录"
+                }
+            }
+        }
+    }
+
     private fun loadSites(): List<Site> {
         val raw = prefs.getString(KEY_SITES, null) ?: return emptyList()
-        return runCatching { json.decodeFromString<List<Site>>(raw) }.getOrDefault(emptyList())
+        val stored = runCatching { json.decodeFromString<List<Site>>(raw) }.getOrNull() ?: return emptyList()
+        // 旧版直接保存整个 Site。首次加载时在同一次编辑中迁移凭证并清除明文字段。
+        if (stored.any { it != it.metadata() }) {
+            writeSites(stored, loadCurrentSiteId(), emptyList())
+            return stored
+        }
+        return stored.map { site ->
+            val encrypted = prefs.getString(SESSION_PREFIX + site.id, null) ?: return@map site
+            try {
+                cipher.decrypt(site, encrypted)
+            } catch (_: Exception) {
+                _storageWarning.value = "部分站点登录信息无法解密，请重新登录"
+                site
+            }
+        }
     }
 
     private fun loadCurrentSiteId(): String? = prefs.getString(KEY_CURRENT_SITE_ID, null)
@@ -184,5 +204,6 @@ class SiteStore(
         private const val PREFS_NAME = "newapi_ops_prefs"
         private const val KEY_SITES = "sites_json"
         private const val KEY_CURRENT_SITE_ID = "current_site_id"
+        private const val SESSION_PREFIX = "site_session_v1_"
     }
 }

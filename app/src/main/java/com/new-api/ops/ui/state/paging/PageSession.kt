@@ -51,24 +51,17 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
 
     private var generation = 0L
     private var shown: Cursor<Q>? = null
-    private var requested: Q? = null
-    /** 在途首屏的代次；首屏提交或失败后清空。 */
-    private var firstPageGen: Long? = null
+    private var committedGeneration = 0L
     private var loadJob: Job? = null
     private var appendJob: Job? = null
 
     /** 当前展示结果对应的查询；首屏成功之前为 null。 */
     val shownQuery: Q? get() = shown?.query
 
-    /** 最近一次提交的查询（可能还没加载成功）。 */
-    val requestedQuery: Q? get() = requested
+    /** 刷新期间或失败后，即使查询相同也不能用旧结果追加或确认批量操作。 */
+    val hasCurrentPage: Boolean get() = shown != null && committedGeneration == generation
 
-    /** 只有展示的结果就是最近提交的查询、没有首屏在途、并且服务端还有下一页时才能追加。 */
-    val canAppend: Boolean
-        get() {
-            val cur = shown ?: return false
-            return firstPageGen == null && cur.query == requested && cur.hasMore
-        }
+    val canAppend: Boolean get() = hasCurrentPage && shown?.hasMore == true
 
     fun reload(
         query: Q,
@@ -84,8 +77,6 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
         onCommitted: () -> Unit = {},
     ) {
         val gen = ++generation
-        requested = query
-        firstPageGen = gen
         loadJob?.cancel()
         appendJob?.cancel()
         loadJob = scope.launch {
@@ -119,13 +110,12 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
                 // onLoaded 提交状态之后没有挂起点，游标与展示的结果同步替换。
                 if (gen != generation) return@launch
                 shown = Cursor(query, pageNum, loadedRaw, hasMore)
-                firstPageGen = null
+                committedGeneration = gen
                 onCommitted()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (gen != generation) return@launch
-                firstPageGen = null
                 onError(shortenServerMessage(e.message ?: fallbackError), showSkeleton)
             }
         }
@@ -141,9 +131,7 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
         appendJob?.cancel()
         loadJob = null
         appendJob = null
-        firstPageGen = null
         shown = null
-        requested = null
     }
 
     fun loadMore(
@@ -237,4 +225,31 @@ class QueryDebouncer(
     companion object {
         const val SEARCH_DEBOUNCE_MS = 280L
     }
+}
+
+/** 只管理搜索交互，草稿和已提交的分页查询仍分别由页面状态、PageSession 持有。 */
+class ListSearch(
+    scope: CoroutineScope,
+    private val query: () -> String,
+    private val update: (open: Boolean, query: String) -> Unit,
+    private val reload: () -> Unit,
+) {
+    private val debouncer = QueryDebouncer(scope)
+
+    fun open() = update(true, query())
+
+    fun close() {
+        val shouldReload = query().isNotEmpty() || debouncer.isPending
+        update(false, "")
+        if (shouldReload) submit()
+    }
+
+    fun change(text: String) {
+        update(true, text)
+        debouncer.schedule(reload)
+    }
+
+    fun submit() = debouncer.commitNow(reload)
+
+    fun cancelPending() = debouncer.cancel()
 }

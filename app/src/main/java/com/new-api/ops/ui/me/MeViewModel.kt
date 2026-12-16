@@ -97,7 +97,7 @@ class MeViewModel(
                     val status = statusDeferred.await() ?: container.statusFor(site.id)
                     val twoFa = twoFaDeferred.await()
 
-                    container.siteStore.updateUser(site.id, user)
+                    container.siteStore.updateUser(site.id, session.sessionVersion, user)
 
                     val checkin = if (status?.checkinEnabled == true) {
                         runSuspendCatching { apis.selfApi.getCheckin() }.getOrNull()
@@ -146,7 +146,7 @@ class MeViewModel(
                 val awarded = formatQuota(res.quotaAwarded, status)
                 emitMessage("签到成功，获得 $awarded")
                 runSuspendCatching { apis.authApi.getSelf() }.onSuccess { user ->
-                    container.siteStore.updateUser(site.id, user)
+                    container.siteStore.updateUser(site.id, session.sessionVersion, user)
                 }
                 val updatedCheckin = runSuspendCatching { apis.selfApi.getCheckin() }.getOrNull()
                 _state.update {
@@ -189,7 +189,7 @@ class MeViewModel(
                 val quota = apis.selfApi.topup(trimmed)
                 val formatted = formatQuota(quota, status)
                 runSuspendCatching { apis.authApi.getSelf() }.onSuccess { user ->
-                    container.siteStore.updateUser(site.id, user)
+                    container.siteStore.updateUser(site.id, session.sessionVersion, user)
                 }
                 _state.update { it.copy(redeemSheet = it.redeemSheet.succeeded()) }
                 emitMessage("兑换成功，余额 +$formatted")
@@ -272,7 +272,7 @@ class MeViewModel(
             try {
                 apis.selfApi.updateDisplayName(user.username, trimmed)
                 // 锁内只改当前资料的显示名：请求期间签到、刷新得到的新额度不会被请求前的旧副本覆盖。
-                container.siteStore.updateDisplayName(site.id, trimmed)
+                container.siteStore.updateDisplayName(site.id, session.sessionVersion, trimmed)
                 _state.update { it.copy(profileSheet = it.profileSheet.succeeded()) }
                 emitMessage("已更新显示名称为「$trimmed」")
             } catch (e: CancellationException) {
@@ -306,6 +306,7 @@ class MeViewModel(
 
     fun logout() {
         val site = container.siteStore.getSite(siteId) ?: return
+        if (site.sessionVersion != session.sessionVersion) return
         if (_state.value.isLoggingOut) return
         _state.update { it.copy(isLoggingOut = true) }
         // Clear local credentials immediately, then best-effort server revoke in app scope

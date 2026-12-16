@@ -26,3 +26,10 @@ fun <K> resolveFrozenTargets(frozen: Collection<K>, loadedIds: Set<K>): FrozenTa
     val valid = frozen.filter { it in loadedIds }
     return FrozenTargets(valid, frozen.size - valid.size)
 }
+
+/** 接口只返回实际删除条数，不能据此推断部分成功时具体删除了哪些 ID。 */
+fun batchDeleteMessage(label: String, requested: Int, deleted: Int, skipped: Int): String = buildString {
+    if (deleted == requested) append("已删除 $deleted 个$label")
+    else append("已删除 $deleted / $requested 个$label，请刷新核对")
+    if (skipped > 0) append("，${skipped} 个已不在列表中，已跳过")
+}

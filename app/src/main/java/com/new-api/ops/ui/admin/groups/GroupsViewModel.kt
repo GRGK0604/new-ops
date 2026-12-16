@@ -11,6 +11,7 @@ import com.newapi.ops.data.GroupApi
 import com.newapi.ops.data.GroupInfo
 import com.newapi.ops.data.PartialSaveException
 import com.newapi.ops.ui.common.UiMessage
+import com.newapi.ops.ui.state.ReadGeneration
 import com.newapi.ops.util.runSuspendCatching
 import com.newapi.ops.util.shortenServerMessage
 import kotlinx.coroutines.CancellationException
@@ -31,6 +32,7 @@ data class GroupsState(
     val sheet: SheetSubmitState = SheetSubmitState(),
     val error: String? = null,
     val groups: List<GroupInfo> = emptyList(),
+    val hasFullConfig: Boolean = false,
     val channelCounts: Map<String, Int>? = null,
     val userCounts: Map<String, Int>? = null,
     val channelsTruncated: Boolean = false,
@@ -54,6 +56,7 @@ class GroupsViewModel(
 
     private val _state = MutableStateFlow(GroupsState())
     val state: StateFlow<GroupsState> = _state.asStateFlow()
+    private val reads = ReadGeneration()
 
     val currentSite = container.siteStore.siteFlow(siteId, viewModelScope)
 
@@ -64,6 +67,7 @@ class GroupsViewModel(
     fun refresh() = load(showSkeleton = false)
 
     private fun load(showSkeleton: Boolean) {
+        val token = reads.startRead()
         val isRoot = container.siteStore.getSite(siteId)?.user?.isRoot == true
         viewModelScope.launch {
             _state.update {
@@ -75,7 +79,10 @@ class GroupsViewModel(
             }
             try {
                 coroutineScope {
-                    val groupsDef = async { apis.groupApi.getGroups(isRoot) }
+                    val groupsDef = async {
+                        if (isRoot) apis.groupApi.getGroupsForEditing()
+                        else apis.groupApi.getGroups(isRoot = false)
+                    }
                     val channelsDef = async {
                         runSuspendCatching { apis.channelApi.list(page = 1, pageSize = 100) }.getOrNull()
                     }
@@ -85,6 +92,7 @@ class GroupsViewModel(
                     val groups = groupsDef.await()
                     val chPage = channelsDef.await()
                     val uPage = usersDef.await()
+                    if (!reads.isCurrent(token)) return@coroutineScope
                     val chCounts = chPage?.let { p ->
                         buildMap {
                             p.items.forEach { ch -> ch.groupList.forEach { g -> put(g, (get(g) ?: 0) + 1) } }
@@ -104,6 +112,7 @@ class GroupsViewModel(
                             isRefreshing = false,
                             error = null,
                             groups = groups,
+                            hasFullConfig = isRoot,
                             channelCounts = chCounts,
                             userCounts = uCounts,
                             channelsTruncated = chPage != null && chPage.total > chPage.items.size,
@@ -114,21 +123,32 @@ class GroupsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!reads.isCurrent(token)) return@launch
                 val msg = shortenServerMessage(e.message ?: "加载分组失败")
                 _state.update {
                     it.copy(
                         isLoading = false,
                         isRefreshing = false,
-                        error = if (it.groups.isEmpty()) msg else null,
-                        message = if (it.groups.isNotEmpty()) UiMessage(msg) else null,
+                        hasFullConfig = false,
+                        groups = if (isRoot) emptyList() else it.groups,
+                        error = if (isRoot || it.groups.isEmpty()) msg else null,
+                        message = if (!isRoot && it.groups.isNotEmpty()) UiMessage(msg) else null,
                     )
                 }
             }
         }
     }
 
+    private fun canWrite(name: String? = null): Boolean {
+        val current = _state.value
+        if (current.isSaving || !current.hasFullConfig || container.siteStore.getSite(siteId)?.user?.isRoot != true) {
+            return false
+        }
+        return name == null || current.groups.any { it.name == name && it.ratio != null }
+    }
+
     fun createGroup(name: String, ratio: Double, desc: String, usable: Boolean) {
-        if (_state.value.isSaving) return
+        if (!canWrite()) return
         viewModelScope.launch {
             _state.update { it.copy(isSaving = true, sheet = it.sheet.started()) }
             try {
@@ -151,7 +171,7 @@ class GroupsViewModel(
     }
 
     fun updateGroup(name: String, ratio: Double, desc: String, usable: Boolean) {
-        if (_state.value.isSaving) return
+        if (!canWrite(name)) return
         viewModelScope.launch {
             _state.update { it.copy(isSaving = true, sheet = it.sheet.started()) }
             try {
@@ -174,7 +194,7 @@ class GroupsViewModel(
     }
 
     fun deleteGroup(name: String) {
-        if (_state.value.isSaving) return
+        if (!canWrite(name)) return
         if (name == "default") {
             emitSnackbar("default 是兜底分组，不能删除")
             return

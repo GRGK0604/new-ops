@@ -108,7 +108,7 @@ fun UsersScreen(
     val securityVerify by viewModel.securityVerify.collectAsStateWithLifecycle()
 
     BackHandler(enabled = uiState.isSearching) {
-        viewModel.setSearching(false)
+        viewModel.search.close()
     }
 
     LaunchedEffect(userRevision) {
@@ -129,10 +129,10 @@ fun UsersScreen(
             isSearching = uiState.isSearching,
             query = uiState.query,
             placeholder = "用户名、邮箱或 ID",
-            onOpen = { viewModel.setSearching(true) },
-            onClose = { viewModel.setSearching(false) },
-            onQueryChange = viewModel::updateQuery,
-            onSearch = viewModel::submitSearch,
+            onOpen = viewModel.search::open,
+            onClose = viewModel.search::close,
+            onQueryChange = viewModel.search::change,
+            onSearch = viewModel.search::submit,
         ),
         actions = {
             TopBarIconButton(
@@ -213,7 +213,7 @@ fun UsersScreen(
                             contentType = { _, _ -> "user" },
                         ) { index, user ->
                             UserListRow(
-                                modifier = animateListItem().staggerIn(listEnter, index),
+                                modifier = Modifier.animateListItem(this).staggerIn(listEnter, index),
                                 user = user,
                                 balanceText = formatQuota(user.quota, siteStatus),
                                 onClick = {

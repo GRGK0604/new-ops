@@ -1,6 +1,7 @@
 package com.newapi.ops.util
 
 import com.newapi.ops.data.model.SiteStatus
+import java.math.BigDecimal
 import java.text.DecimalFormat
 import java.text.NumberFormat
 import java.time.Instant
@@ -45,6 +46,16 @@ fun formatQuota(
 fun formatPriceNumber(value: Double): String =
     if (value == value.toLong().toDouble()) value.toLong().toString()
     else String.format(Locale.US, "%.4f", value).trimEnd('0').trimEnd('.')
+
+/** 展示值可能已四舍五入，编辑回填需保留能还原原值的精度。 */
+fun Double.asPricingInput(): String =
+    if (isFinite()) BigDecimal.valueOf(this).stripTrailingZeros().toPlainString() else toString()
+
+fun String.parsePricingInput(): Double? {
+    val decimal = trim().toBigDecimalOrNull() ?: return null
+    if (decimal.signum() < 0) return null
+    return decimal.toDouble().takeIf { it.isFinite() && (it != 0.0 || decimal.signum() == 0) }
+}
 
 fun formatUsd(amount: Double, decimals: Int = 2): String =
     formatCurrency("$", amount, decimals)

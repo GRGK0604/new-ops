@@ -29,9 +29,10 @@ class GroupApi(
     private suspend fun getGroupNames(): List<String> =
         client.get<List<String>?>("/api/group/").orEmpty()
 
+    /** 渠道和用户页只需要分组列表，完整配置不可用时仍可回退。 */
     suspend fun getGroups(isRoot: Boolean): List<GroupInfo> {
         if (isRoot) {
-            val fromOptions = runSuspendCatching { loadGroupsFromOptions() }.getOrNull()
+            val fromOptions = runSuspendCatching { getGroupsForEditing() }.getOrNull()
             if (fromOptions != null && fromOptions.isNotEmpty()) {
                 return fromOptions
             }
@@ -58,8 +59,9 @@ class GroupApi(
         desc: String = "",
         usable: Boolean = false,
     ): GroupInfo {
+        if (!ratio.isFinite() || ratio < 0.0) throw ApiException("分组倍率必须为有限非负数")
         val tables = readTables()
-        if (name in tables.ratios) throw ApiException("分组「$name」已存在")
+        if (name in tables.ratios || name in tables.usable) throw ApiException("分组「$name」已存在")
         val writes = ArrayList<Pair<String, String>>(2)
         writes += KEY_GROUP_RATIO to json.encodeToString(tables.ratios + (name to ratio))
         if (usable) {
@@ -75,7 +77,9 @@ class GroupApi(
         desc: String,
         usable: Boolean,
     ): GroupInfo {
+        if (!ratio.isFinite() || ratio < 0.0) throw ApiException("分组倍率必须为有限非负数")
         val tables = readTables()
+        if (name !in tables.ratios) throw ApiException("分组倍率缺失，请刷新后重试")
         val writes = ArrayList<Pair<String, String>>(2)
         if (tables.ratios[name] != ratio) {
             writes += KEY_GROUP_RATIO to json.encodeToString(tables.ratios + (name to ratio))
@@ -123,10 +127,11 @@ class GroupApi(
         )
     }
 
-    private suspend fun loadGroupsFromOptions(): List<GroupInfo> {
-        val options = optionApi.getOptions()
-        val ratioMap = parseRatioMap(options.firstOrNull { it.key == KEY_GROUP_RATIO }?.value)
-        val usableMap = parseUsableMap(options.firstOrNull { it.key == KEY_USER_USABLE_GROUPS }?.value)
+    /** 管理页只能用完整的两张配置表初始化编辑器，不能用当前用户的可见范围代替。 */
+    internal suspend fun getGroupsForEditing(): List<GroupInfo> {
+        val tables = readTables()
+        val ratioMap = tables.ratios
+        val usableMap = tables.usable
         val allNames = sortGroupNames((ratioMap.keys + usableMap.keys).toList())
         return allNames.map { name ->
             GroupInfo(
@@ -139,7 +144,7 @@ class GroupApi(
     }
 
     private fun parseRatioMap(raw: String?): Map<String, Double> {
-        if (raw.isNullOrBlank()) return emptyMap()
+        if (raw.isNullOrBlank()) throw ApiException("未获取到分组倍率配置，请刷新重试")
         return try {
             json.decodeFromString<Map<String, Double>>(raw)
         } catch (_: Exception) {
@@ -148,7 +153,7 @@ class GroupApi(
     }
 
     private fun parseUsableMap(raw: String?): Map<String, String> {
-        if (raw.isNullOrBlank()) return emptyMap()
+        if (raw.isNullOrBlank()) throw ApiException("未获取到用户可选分组配置，请刷新重试")
         return try {
             json.decodeFromString<Map<String, String>>(raw)
         } catch (_: Exception) {

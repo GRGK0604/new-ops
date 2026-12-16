@@ -117,16 +117,16 @@ data class TokenPage(
 data class TokenSaveRequest(
     val id: Long? = null,
     val name: String,
-    @SerialName("expired_time") val expiredTime: Long = -1L,
-    @SerialName("remain_quota") val remainQuota: Long = 0L,
-    @SerialName("unlimited_quota") val unlimitedQuota: Boolean = false,
-    @SerialName("model_limits_enabled") val modelLimitsEnabled: Boolean = false,
-    @SerialName("model_limits") val modelLimits: String = "",
-    @SerialName("allow_ips") val allowIps: String = "",
-    val group: String = "",
-    @SerialName("cross_group_retry") val crossGroupRetry: Boolean = false,
+    @SerialName("expired_time") val expiredTime: Long,
+    @SerialName("remain_quota") val remainQuota: Long,
+    @SerialName("unlimited_quota") val unlimitedQuota: Boolean,
+    @SerialName("model_limits_enabled") val modelLimitsEnabled: Boolean,
+    @SerialName("model_limits") val modelLimits: String,
+    @SerialName("allow_ips") val allowIps: String,
+    val group: String,
+    @SerialName("cross_group_retry") val crossGroupRetry: Boolean,
     @SerialName("auto_groups") val autoGroups: List<String>? = null,
-    @SerialName("allow_user_quota_query") val allowUserQuotaQuery: Boolean = true,
+    @SerialName("allow_user_quota_query") val allowUserQuotaQuery: Boolean,
 )
 
 @Serializable

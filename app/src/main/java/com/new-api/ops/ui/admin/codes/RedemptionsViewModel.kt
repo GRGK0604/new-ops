@@ -11,9 +11,10 @@ import com.newapi.ops.data.model.Redemption
 import com.newapi.ops.ui.common.PagingState
 import com.newapi.ops.ui.common.SheetSubmitState
 import com.newapi.ops.ui.common.UiMessage
+import com.newapi.ops.ui.state.batchDeleteMessage
 import com.newapi.ops.ui.state.paging.PageBatch
 import com.newapi.ops.ui.state.paging.PageSession
-import com.newapi.ops.ui.state.paging.QueryDebouncer
+import com.newapi.ops.ui.state.paging.ListSearch
 import com.newapi.ops.ui.state.reconcileSelection
 import com.newapi.ops.ui.state.resolveFrozenTargets
 import com.newapi.ops.ui.state.toggleSelectAll
@@ -30,7 +31,15 @@ enum class RedemptionStatusFilter(val label: String, val param: String?) {
     Unused("未使用", "1"),
     Disabled("已禁用", "2"),
     Used("已使用", "3"),
-    Expired("已过期", "expired"),
+    Expired("已过期", "expired");
+
+    fun matches(item: Redemption): Boolean = when (this) {
+        All -> true
+        Unused -> item.isUnused()
+        Disabled -> item.status == 2
+        Used -> item.status == 3
+        Expired -> item.isExpired()
+    }
 }
 
 /** 已提交给服务端的查询条件。分页会话按它比对首屏与追加。 */
@@ -85,32 +94,18 @@ class RedemptionsViewModel(
     val statuses = container.statuses
 
     private val pager = PageSession<RedemptionQuery, Redemption>(viewModelScope)
-    private val debouncer = QueryDebouncer(viewModelScope)
+    val search = ListSearch(
+        scope = viewModelScope,
+        query = { _state.value.query },
+        update = { open, text -> _state.update { it.copy(isSearching = open, query = text) } },
+        reload = { reload(showSkeleton = false) },
+    )
 
     init {
         reload(showSkeleton = true)
     }
 
-
     fun refresh() = reload(showSkeleton = false, showRefreshIndicator = true)
-
-    fun setSearching(open: Boolean) {
-        if (!open && _state.value.query.isNotEmpty()) {
-            _state.update { it.copy(isSearching = false, query = "") }
-            debouncer.commitNow { reload(showSkeleton = false) }
-        } else {
-            _state.update { it.copy(isSearching = open) }
-        }
-    }
-
-    fun updateQuery(newQuery: String) {
-        _state.update { it.copy(query = newQuery) }
-        debouncer.schedule { reload(showSkeleton = false) }
-    }
-
-    fun submitSearch() {
-        debouncer.commitNow { reload(showSkeleton = false) }
-    }
 
     fun setStatusFilter(filter: RedemptionStatusFilter) {
         if (_state.value.statusFilter == filter) return
@@ -119,7 +114,7 @@ class RedemptionsViewModel(
     }
 
     fun resetFilters() {
-        debouncer.cancel()
+        search.cancelPending()
         _state.update {
             it.copy(
                 isSearching = false,
@@ -131,7 +126,21 @@ class RedemptionsViewModel(
         reload(showSkeleton = false)
     }
 
+    private fun actionableIds(): Set<Long>? {
+        val current = _state.value
+        if (current.isBatchBusy) return null
+        if (!pager.hasCurrentPage || pager.shownQuery != RedemptionQuery(current.query, current.statusFilter)) {
+            emitMessage("兑换码列表尚未更新，请刷新成功后再操作")
+            return null
+        }
+        return current.items.asSequence()
+            .filter { it.id > 0 && it.id !in current.togglingIds && current.statusFilter.matches(it) }
+            .mapTo(HashSet()) { it.id }
+    }
+
     fun toggleSelection(id: Long) {
+        val ids = actionableIds() ?: return
+        if (id !in ids && id !in _state.value.selectedIds) return
         _state.update { cur ->
             val next = if (id in cur.selectedIds) cur.selectedIds - id else cur.selectedIds + id
             cur.copy(selectedIds = next)
@@ -139,8 +148,9 @@ class RedemptionsViewModel(
     }
 
     fun selectAllLoaded() {
+        val ids = actionableIds() ?: return
         _state.update { cur ->
-            cur.copy(selectedIds = toggleSelectAll(cur.selectedIds, cur.items.mapTo(HashSet()) { it.id }))
+            cur.copy(selectedIds = toggleSelectAll(cur.selectedIds, ids))
         }
     }
 
@@ -150,16 +160,15 @@ class RedemptionsViewModel(
 
     fun reload(showSkeleton: Boolean = false, showRefreshIndicator: Boolean = false) {
         val snapshot = _state.value
+        val requested = RedemptionQuery(keyword = snapshot.query, status = snapshot.statusFilter)
         pager.reload(
-            query = RedemptionQuery(keyword = snapshot.query, status = snapshot.statusFilter),
+            query = requested,
             showSkeleton = showSkeleton,
             showRefreshIndicator = showRefreshIndicator,
             hasExistingItems = snapshot.items.isNotEmpty(),
             updatePaging = { transform -> _state.update { it.copy(paging = transform(it.paging)) } },
-            fetchPage = { query, page ->
-                val data = fetchPage(page, query)
-                PageBatch(data.safeItems, data.total)
-            },
+            fetchPage = { query, page -> fetchPage(page, query) },
+            needMore = { it.isEmpty() },
             onLoaded = { loaded ->
                 val items = loaded.items.distinctBy { it.id }
                 val ids = items.mapTo(HashSet()) { it.id }
@@ -172,14 +181,18 @@ class RedemptionsViewModel(
                 }
             },
             onError = { msg, _ ->
+                val queryChanged = pager.shownQuery != requested
                 _state.update {
+                    val keepItems = !queryChanged && it.items.isNotEmpty()
                     it.copy(
-                        paging = it.paging.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            error = if (it.items.isEmpty()) msg else null,
-                        ),
-                        message = if (it.items.isNotEmpty()) UiMessage(msg) else null,
+                        paging = if (keepItems) {
+                            it.paging.copy(isLoading = false, isRefreshing = false)
+                        } else {
+                            PagingState(isLoading = false, error = msg)
+                        },
+                        items = if (keepItems) it.items else emptyList(),
+                        selectedIds = emptySet(),
+                        message = if (keepItems) UiMessage("$msg，请下拉刷新后再操作") else null,
                     )
                 }
             },
@@ -192,10 +205,8 @@ class RedemptionsViewModel(
             paging = _state.value.paging,
             retry = retry,
             updatePaging = { transform -> _state.update { it.copy(paging = transform(it.paging)) } },
-            fetchPage = { query, page ->
-                val data = fetchPage(page, query)
-                PageBatch(data.safeItems, data.total)
-            },
+            fetchPage = { query, page -> fetchPage(page, query) },
+            needMore = { it.isEmpty() },
             onAppended = { loaded ->
                 _state.update { st ->
                     // 去重只影响展示；是否还有下一页由会话按服务端原始条数决定。
@@ -252,19 +263,29 @@ class RedemptionsViewModel(
     }
 
     fun toggleStatus(item: Redemption) {
-        if (item.status == 3 || item.id in _state.value.togglingIds) return
+        val ids = actionableIds() ?: return
+        if (item.status !in 1..2 || item.id !in ids || _state.value.items.none { it == item }) return
         val nextStatus = if (item.status == 1) 2 else 1
+        _state.update { it.copy(togglingIds = it.togglingIds + item.id) }
         viewModelScope.launch {
-            _state.update { it.copy(togglingIds = it.togglingIds + item.id) }
             try {
                 val updated = apis.redemptionApi.updateStatus(item.id, nextStatus)
                 _state.update { cur ->
+                    // 先从当前筛选和选择中移除已不匹配的记录，即使后续回读失败也不展示错误状态。
+                    val items = cur.items.mapNotNull { row ->
+                        if (row.id != item.id) row else updated.takeIf { cur.statusFilter.matches(it) }
+                    }
+                    val removed = cur.items.size - items.size
                     cur.copy(
-                        items = cur.items.map { if (it.id == item.id) updated else it },
+                        items = items,
+                        paging = cur.paging.copy(totalCount = (cur.paging.totalCount - removed).coerceAtLeast(0L)),
+                        selectedIds = cur.selectedIds - item.id,
                         detailSheet = cur.detailSheet.succeeded(),
                     )
                 }
                 emitMessage(if (nextStatus == 1) "已启用兑换码「${item.name}」" else "已禁用兑换码「${item.name}」")
+                // 新首屏作废写入前的首屏与追加请求，并重新定位变动后的分页游标。
+                reload(showSkeleton = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -276,9 +297,13 @@ class RedemptionsViewModel(
     }
 
     fun deleteOne(item: Redemption) {
-        if (_state.value.isBatchBusy) return
+        val ids = actionableIds() ?: return
+        if (item.id !in ids || item !in _state.value.items) {
+            emitMessage("兑换码已变化，请重新确认后删除")
+            return
+        }
+        _state.update { it.copy(isBatchBusy = true) }
         viewModelScope.launch {
-            _state.update { it.copy(isBatchBusy = true) }
             try {
                 apis.redemptionApi.deleteRedemption(item.id)
                 _state.update { cur ->
@@ -289,6 +314,7 @@ class RedemptionsViewModel(
                     )
                 }
                 emitMessage("已删除兑换码「${item.name}」")
+                reload(showSkeleton = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -300,9 +326,9 @@ class RedemptionsViewModel(
     }
 
     fun deleteInvalid() {
-        if (_state.value.isBatchBusy) return
+        if (_state.value.isBatchBusy || _state.value.togglingIds.isNotEmpty()) return
+        _state.update { it.copy(isBatchBusy = true) }
         viewModelScope.launch {
-            _state.update { it.copy(isBatchBusy = true) }
             try {
                 val removed = apis.redemptionApi.deleteInvalid()
                 emitMessage(
@@ -322,23 +348,24 @@ class RedemptionsViewModel(
 
     /** [targets] 是确认弹窗打开时冻结的选择；执行前与当前列表比对，已不在列表里的跳过并提示。 */
     fun batchDelete(targets: Set<Long>) {
-        if (targets.isEmpty() || _state.value.isBatchBusy) return
-        val resolved = resolveFrozenTargets(targets, _state.value.items.mapTo(HashSet()) { it.id })
+        if (targets.isEmpty()) return
+        val resolved = resolveFrozenTargets(targets, actionableIds() ?: return)
         val ids = resolved.valid
         if (ids.isEmpty()) {
             _state.update { it.copy(selectedIds = emptySet()) }
             emitMessage("所选兑换码已不在当前列表，未删除")
             return
         }
+        if (ids.size > MAX_BATCH_DELETE_IDS) {
+            emitMessage("每次最多删除 $MAX_BATCH_DELETE_IDS 个兑换码，请减少选择后分批删除")
+            return
+        }
+        _state.update { it.copy(isBatchBusy = true) }
         viewModelScope.launch {
-            _state.update { it.copy(isBatchBusy = true) }
             try {
                 val removed = apis.redemptionApi.batchDelete(ids)
                 _state.update { it.copy(selectedIds = emptySet()) }
-                emitMessage(
-                    if (resolved.stale > 0) "已删除 $removed 个兑换码，${resolved.stale} 个已不在列表中，已跳过"
-                    else "已删除 $removed 个兑换码",
-                )
+                emitMessage(batchDeleteMessage("兑换码", ids.size, removed, resolved.stale))
                 reload(showSkeleton = false)
             } catch (e: CancellationException) {
                 throw e
@@ -358,9 +385,9 @@ class RedemptionsViewModel(
         _state.update { cur -> if (cur.message?.id == id) cur.copy(message = null) else cur }
     }
 
-    private suspend fun fetchPage(page: Int, q: RedemptionQuery) = run {
+    private suspend fun fetchPage(page: Int, q: RedemptionQuery): PageBatch<Redemption> {
         val useSearch = q.keyword.isNotBlank() || q.status.param != null
-        if (useSearch) {
+        val data = if (useSearch) {
             apis.redemptionApi.searchRedemptions(
                 keyword = q.keyword,
                 status = q.status.param,
@@ -370,6 +397,8 @@ class RedemptionsViewModel(
         } else {
             apis.redemptionApi.listRedemptions(page = page, pageSize = PAGE_SIZE)
         }
+        val raw = data.safeItems
+        return PageBatch(raw.filter { q.status.matches(it) }, data.total, rawCount = raw.size)
     }
 
     private fun emitMessage(text: String) {
@@ -378,6 +407,7 @@ class RedemptionsViewModel(
 
     companion object {
         private const val PAGE_SIZE = 20
+        private const val MAX_BATCH_DELETE_IDS = 1000
 
         fun factory(container: AppContainer, session: SiteSession): ViewModelProvider.Factory = viewModelFactory {
             initializer { RedemptionsViewModel(container, session) }

@@ -505,9 +505,10 @@ fun RadioDot(
  * 列表行增删、折叠、重排时的过渡：旧行 t1 淡出，新行在其后 t2 淡入，位移 t3 EaseEmphasized。
  * 列表首次布局不会触发入场（首屏由 [staggerIn] 负责），纯滑动也不做任何事。
  */
-fun LazyItemScope.animateListItem(): Modifier =
-    Modifier.animateItem(
+fun Modifier.animateListItem(scope: LazyItemScope, footer: Boolean = false): Modifier = with(scope) {
+    this@animateListItem.animateItem(
         fadeInSpec = Motion.itemFadeIn,
-        placementSpec = Motion.itemPlacement,
+        placementSpec = if (footer) Motion.footerPlacement else Motion.itemPlacement,
         fadeOutSpec = Motion.itemFadeOut,
     )
+}

@@ -31,6 +31,8 @@ import com.newapi.ops.ui.components.MenuRow
 import com.newapi.ops.ui.components.ToggleRow
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.PillInputMonoStyle
+import com.newapi.ops.util.asPricingInput
+import com.newapi.ops.util.parsePricingInput
 import java.util.Locale
 import com.newapi.ops.ui.common.SheetSubmitState
 import com.newapi.ops.ui.components.SubmitStateEffect
@@ -54,23 +56,20 @@ fun GroupEditorSheet(
 ) {
     val isNew = group == null
     var name by remember(group) { mutableStateOf(group?.name.orEmpty()) }
-    var ratioText by remember(group) {
-        mutableStateOf(
-            group?.ratio?.let {
-                if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString()
-            } ?: "1",
-        )
+    // 部分保存后回读同一组时保留草稿；切换只读状态时必须重新取值。
+    var ratioText by remember(group?.name, readOnly) {
+        mutableStateOf(if (isNew) "1" else group?.ratio?.asPricingInput().orEmpty())
     }
-    var desc by remember(group) { mutableStateOf(group?.desc.orEmpty()) }
-    var usable by remember(group) { mutableStateOf(group?.usable == true) }
+    var desc by remember(group?.name, readOnly) { mutableStateOf(group?.desc.orEmpty()) }
+    var usable by remember(group?.name, readOnly) { mutableStateOf(group?.usable == true) }
     var error by remember(group) { mutableStateOf<String?>(null) }
     val isSaving = submitState.isSubmitting
     val displayError = error ?: submitState.error
 
-    val parsedRatio = ratioText.trim().toDoubleOrNull()
-    val ratioPreview = remember(parsedRatio) {
+    val parsedRatio = ratioText.parsePricingInput()
+    val ratioPreview = remember(parsedRatio, readOnly) {
         when {
-            parsedRatio == null || parsedRatio < 0.0 -> "倍率不能小于 0"
+            parsedRatio == null -> if (readOnly) "未获取到有效倍率，仅支持查看" else "倍率必须为有限非负数"
             parsedRatio == 0.0 -> "倍率为 0：这个分组的请求不扣费"
             else -> String.format(Locale.US, "原价 $1.00 的请求，这个分组扣 $%.2f", parsedRatio)
         }
@@ -100,7 +99,7 @@ fun GroupEditorSheet(
                 )
             }
 
-            val ratioInvalid = parsedRatio == null || parsedRatio < 0.0
+            val ratioInvalid = parsedRatio == null
             FormTextField(
                 value = ratioText,
                 onValueChange = {
@@ -109,7 +108,7 @@ fun GroupEditorSheet(
                     onClearServerError()
                 },
                 label = "倍率",
-                placeholder = "1",
+                placeholder = if (isNew) "1" else "—",
                 hint = if (ratioInvalid) null else ratioPreview,
                 error = if (ratioInvalid) ratioPreview else null,
                 enabled = !readOnly && !isSaving,
@@ -196,8 +195,8 @@ fun GroupEditorSheet(
                                     }
                                 }
                             }
-                            if (parsedRatio == null || parsedRatio < 0.0) {
-                                error = "请输入不小于 0 的倍率"
+                            if (parsedRatio == null) {
+                                error = "倍率必须为有限非负数"
                                 return@AppPrimaryButton
                             }
                             onSave(trimmedName, parsedRatio, desc.trim(), usable)

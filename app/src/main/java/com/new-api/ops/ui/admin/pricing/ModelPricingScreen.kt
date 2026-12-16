@@ -66,7 +66,10 @@ import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.FormHintStyle
 import com.newapi.ops.ui.theme.MonoTextStyle
 import com.newapi.ops.ui.theme.PillInputMonoStyle
+import com.newapi.ops.util.asPricingInput
 import com.newapi.ops.util.formatPriceNumber
+import com.newapi.ops.util.modelRatioToUsdPerMillion
+import com.newapi.ops.util.parsePricingInput
 
 private val PricingModelTitleStyle = MonoTextStyle.copy(
     fontWeight = FontWeight.Medium,
@@ -185,7 +188,7 @@ fun ModelPricingScreen(
                             title = section.title,
                             count = section.items.size,
                             alert = section.alert,
-                            modifier = animateListItem().staggerIn(listEnter, baseOffset),
+                            modifier = Modifier.animateListItem(this).staggerIn(listEnter, baseOffset),
                         )
                     }
                     itemsIndexed(
@@ -196,7 +199,7 @@ fun ModelPricingScreen(
                         ModelPricingRow(
                             item = item,
                             onClick = { editingItem = item },
-                            modifier = animateListItem().staggerIn(listEnter, baseOffset + idx),
+                            modifier = Modifier.animateListItem(this).staggerIn(listEnter, baseOffset + idx),
                         )
                     }
                 }
@@ -265,32 +268,32 @@ private fun EditPricingSheet(
     var modelName by remember(item) { mutableStateOf(item?.name.orEmpty()) }
     var modeIndex by remember(item) { mutableIntStateOf(if (item?.isPerCall == true) 1 else 0) }
     var ratioText by remember(item) {
-        mutableStateOf(item?.modelRatio?.let { formatPriceNumber(it) }.orEmpty())
+        mutableStateOf(item?.modelRatio?.asPricingInput().orEmpty())
     }
     var completionText by remember(item) {
-        mutableStateOf(item?.completionRatio?.let { formatPriceNumber(it) } ?: "1")
+        mutableStateOf(item?.completionRatio?.asPricingInput() ?: "1")
     }
     var priceText by remember(item) {
-        mutableStateOf(item?.modelPrice?.let { formatPriceNumber(it) }.orEmpty())
+        mutableStateOf(item?.modelPrice?.asPricingInput().orEmpty())
     }
     var error by remember(item) { mutableStateOf<String?>(null) }
     val isSaving = submitState.isSubmitting
     val displayError = error ?: submitState.error
 
-    val parsedRatio = ratioText.trim().toDoubleOrNull()
-    val parsedComp = completionText.trim().ifBlank { "1" }.toDoubleOrNull()
-    val parsedPrice = priceText.trim().toDoubleOrNull()
+    val parsedRatio = ratioText.parsePricingInput()
+    val parsedComp = completionText.ifBlank { "1" }.parsePricingInput()
+    val parsedPrice = priceText.parsePricingInput()
 
     val preview = remember(modeIndex, parsedRatio, parsedComp, parsedPrice) {
         if (modeIndex == 0) {
-            if (parsedRatio != null && parsedRatio >= 0.0) {
-                val c = (parsedComp ?: 1.0).coerceAtLeast(0.0)
-                "输入 $${formatPriceNumber(parsedRatio * 2.0)} · 输出 $${formatPriceNumber(parsedRatio * 2.0 * c)} / 百万 tokens"
+            if (parsedRatio != null && parsedComp != null) {
+                val input = modelRatioToUsdPerMillion(parsedRatio)
+                "输入 $${formatPriceNumber(input)} · 输出 $${formatPriceNumber(input * parsedComp)} / 百万 tokens"
             } else {
                 "填写倍率后会换算为每百万 tokens 价格（$ = 倍率 × 2）"
             }
         } else {
-            if (parsedPrice != null && parsedPrice >= 0.0) {
+            if (parsedPrice != null) {
                 "每次调用固定扣费 $${formatPriceNumber(parsedPrice)}"
             } else {
                 "填写每次调用的美元价格"
@@ -405,18 +408,18 @@ private fun EditPricingSheet(
                         return@AppPrimaryButton
                     }
                     if (modeIndex == 0) {
-                        if (parsedRatio == null || parsedRatio < 0.0) {
-                            error = "模型倍率不能小于 0"
+                        if (parsedRatio == null) {
+                            error = "模型倍率必须为有限非负数"
                             return@AppPrimaryButton
                         }
-                        if (parsedComp == null || parsedComp < 0.0) {
-                            error = "补全倍率不能小于 0"
+                        if (parsedComp == null) {
+                            error = "补全倍率必须为有限非负数"
                             return@AppPrimaryButton
                         }
                         onSave(trimmedName, false, parsedRatio, parsedComp, null)
                     } else {
-                        if (parsedPrice == null || parsedPrice < 0.0) {
-                            error = "单次价格不能小于 0"
+                        if (parsedPrice == null) {
+                            error = "单次价格必须为有限非负数"
                             return@AppPrimaryButton
                         }
                         onSave(trimmedName, true, null, null, parsedPrice)

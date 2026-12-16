@@ -67,6 +67,8 @@ object Motion {
     val itemFadeIn: TweenSpec<Float> = tween(Medium, delayMillis = Fast, easing = EaseStandard)
     val itemFadeOut: TweenSpec<Float> = tween(Fast, easing = EaseStandard)
     val itemPlacement: TweenSpec<IntOffset> = tween(Slow, easing = EaseEmphasized)
+    // 底部提示等旧行淡出完再移位，避免上移时与旧行重叠。
+    val footerPlacement: TweenSpec<IntOffset> = tween(Slow, delayMillis = Fast, easing = EaseEmphasized)
 
     fun isReducedMotion(context: Context): Boolean = runCatching {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f

@@ -142,7 +142,7 @@ fun TokensScreen(
 
     // Back priority chain: selection > search
     BackHandler(enabled = uiState.isSearching) {
-        viewModel.setSearching(false)
+        viewModel.search.close()
     }
     BackHandler(enabled = uiState.isSelecting) {
         viewModel.clearSelection()
@@ -191,10 +191,10 @@ fun TokensScreen(
             isSearching = uiState.isSearching,
             query = uiState.query,
             placeholder = "搜索名称或 Key",
-            onOpen = { viewModel.setSearching(true) },
-            onClose = { viewModel.setSearching(false) },
-            onQueryChange = viewModel::updateQuery,
-            onSearch = viewModel::submitSearch,
+            onOpen = viewModel.search::open,
+            onClose = viewModel.search::close,
+            onQueryChange = viewModel.search::change,
+            onSearch = viewModel.search::submit,
         ),
         actions = {
             TopBarIconButton(
@@ -322,7 +322,7 @@ fun TokensScreen(
                                         viewModel.startSelection(tokenId)
                                     }
                                 },
-                                modifier = animateListItem().staggerIn(listEnter, index),
+                                modifier = Modifier.animateListItem(this).staggerIn(listEnter, index),
                             )
                         }
 

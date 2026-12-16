@@ -3,8 +3,6 @@ package com.newapi.ops.ui.components
 import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
@@ -20,8 +18,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.newapi.ops.ui.theme.AppTheme
-import com.newapi.ops.ui.theme.EaseEmphasized
-import com.newapi.ops.ui.theme.Motion
 import com.newapi.ops.ui.common.PagingState
 
 @Composable
@@ -76,7 +72,7 @@ fun LazyListScope.pagingFooter(
             LoadMoreErrorFooter(
                 message = paging.loadMoreError,
                 onRetry = onRetry,
-                modifier = animateFooterItem().staggerIn(LocalListEnter.current, FooterEnterIndex),
+                modifier = Modifier.animateListItem(this, footer = true).staggerIn(LocalListEnter.current, FooterEnterIndex),
             )
         }
     } else if (!paging.hasMore) {
@@ -86,7 +82,7 @@ fun LazyListScope.pagingFooter(
                 color = AppTheme.colors.ink3,
                 style = MaterialTheme.typography.labelSmall,
                 textAlign = TextAlign.Center,
-                modifier = animateFooterItem()
+                modifier = Modifier.animateListItem(this, footer = true)
                     .staggerIn(LocalListEnter.current, FooterEnterIndex)
                     .fillMaxWidth()
                     .padding(vertical = 18.dp),
@@ -94,14 +90,6 @@ fun LazyListScope.pagingFooter(
         }
     }
 }
-
-/** 底部提示等旧行 t1 淡出完再移位，否则上移途中会压在正在淡出的旧行上。 */
-private fun LazyItemScope.animateFooterItem(): Modifier =
-    Modifier.animateItem(
-        fadeInSpec = Motion.itemFadeIn,
-        placementSpec = tween(Motion.Slow, delayMillis = Motion.Fast, easing = EaseEmphasized),
-        fadeOutSpec = Motion.itemFadeOut,
-    )
 
 /** 底部提示排在首屏错峰的最后一格：等所有行（和对应的骨架行离场）都过去后再淡入。 */
 private const val FooterEnterIndex = ListEnterAnimation.MaxStagger

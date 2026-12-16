@@ -76,6 +76,7 @@ class ApiClient private constructor(
     private val refreshMutex: Mutex,
     private val _authExpiredEvents: MutableSharedFlow<String>,
     private val boundSiteId: String?,
+    private val boundSessionVersion: Long,
 ) {
     constructor(
         httpClient: OkHttpClient,
@@ -92,11 +93,12 @@ class ApiClient private constructor(
         refreshMutex = Mutex(),
         _authExpiredEvents = MutableSharedFlow(extraBufferCapacity = 4),
         boundSiteId = null,
+        boundSessionVersion = 0L,
     )
 
     val authExpiredEvents: SharedFlow<String> = _authExpiredEvents.asSharedFlow()
 
-    fun forSite(siteId: String): ApiClient = ApiClient(
+    fun forSite(siteId: String, sessionVersion: Long): ApiClient = ApiClient(
         httpClient = httpClient,
         noRedirectClient = noRedirectClient,
         siteStore = siteStore,
@@ -104,6 +106,7 @@ class ApiClient private constructor(
         refreshMutex = refreshMutex,
         _authExpiredEvents = _authExpiredEvents,
         boundSiteId = siteId,
+        boundSessionVersion = sessionVersion,
     )
 
     suspend inline fun <reified T> get(
@@ -190,7 +193,6 @@ class ApiClient private constructor(
         site: Site,
         path: String,
         includeBearer: Boolean,
-        refreshCookie: String = site.refreshCookie,
     ): Request {
         val builder = Request.Builder()
             .url(buildUrl(site.baseUrl, path, emptyMap()))
@@ -198,8 +200,8 @@ class ApiClient private constructor(
         if (includeBearer && site.accessToken.isNotBlank()) {
             builder.header("Authorization", "Bearer ${site.accessToken}")
         }
-        if (refreshCookie.isNotBlank()) {
-            builder.header("Cookie", "$REFRESH_COOKIE_NAME=$refreshCookie")
+        if (site.refreshCookie.isNotBlank()) {
+            builder.header("Cookie", "$REFRESH_COOKIE_NAME=${site.refreshCookie}")
         }
         if (site.sessionSid.isNotBlank()) {
             builder.header("X-Auth-Session", site.sessionSid)
@@ -208,10 +210,14 @@ class ApiClient private constructor(
         return builder.build()
     }
 
-    private fun checkActiveSite() {
-        if (boundSiteId != null && siteStore.currentSite.value?.id != boundSiteId) {
-            throw CancellationException("站点已切换")
+    /** 检查和取凭证使用同一个快照，旧外壳不得借用同站点下一次登录的令牌。 */
+    private fun checkActiveSite(): Site? {
+        val active = siteStore.currentSite.value
+        if (boundSiteId == null) return active
+        if (active == null || active.id != boundSiteId || !SiteStore.isSameSession(active, boundSessionVersion)) {
+            throw CancellationException("站点或登录状态已切换")
         }
+        return active
     }
 
     suspend fun <T> request(
@@ -224,23 +230,12 @@ class ApiClient private constructor(
         extraHeaders: Map<String, String> = emptyMap(),
         deserializer: DeserializationStrategy<T>,
     ): RawApiResponse<T> {
-        checkActiveSite()
-
-        val site = when {
-            boundSiteId != null -> siteStore.getSite(boundSiteId).also {
-                if (authenticated && (it == null || !it.isLoggedIn)) {
-                    throw ApiException("未登录站点", "AUTH_UNAUTHORIZED", 401)
-                }
-            }
-            authenticated -> siteStore.currentSite.value
-                ?: throw ApiException("未登录站点", "AUTH_UNAUTHORIZED", 401)
-            else -> null
+        val site = checkActiveSite()
+        if (authenticated && site?.isLoggedIn != true) {
+            throw ApiException("未登录站点", "AUTH_UNAUTHORIZED", 401)
         }
-
-        val resolvedBaseUrl: String = baseUrl
-            ?: site?.baseUrl
-            ?: (if (boundSiteId == null) siteStore.currentSite.value?.baseUrl else null)
-            ?: throw ApiException("未配置站点地址")
+        val resolvedBaseUrl = baseUrl ?: site?.baseUrl ?: throw ApiException("未配置站点地址")
+        if (authenticated && resolvedBaseUrl != site?.baseUrl) throw ApiException("请求地址与登录站点不匹配")
 
         if (!isAllowedSiteUrl(resolvedBaseUrl)) {
             throw ApiException(CLEARTEXT_REJECTED_MESSAGE)
@@ -279,19 +274,19 @@ class ApiClient private constructor(
             val shouldRefresh = err.code == "AUTH_TOKEN_EXPIRED" ||
                 (err.code == null && siteStore.getSite(site.id)?.refreshCookie?.isNotBlank() == true)
             if (shouldRefresh) {
-                val refreshedToken = refreshAccessToken(site.id, failedToken = token)
+                val refreshedToken = refreshAccessToken(site, failedToken = token)
                 checkActiveSite()
                 val retryAttempt = attempt(refreshedToken)
                 if (retryAttempt.isSuccess) return retryAttempt.getOrThrow()
                 val retryErr = retryAttempt.exceptionOrNull() as? ApiException
                     ?: throw retryAttempt.exceptionOrNull()!!
                 if (retryErr.httpStatus == 401 && isTerminalAuthError(retryErr.code)) {
-                    expireSession(site.id, expectedAccessToken = refreshedToken)
+                    expireSession(site, expectedAccessToken = refreshedToken)
                 }
                 throw retryErr
             }
             if (isTerminalAuthError(err.code)) {
-                expireSession(site.id, expectedRefreshCookie = site.refreshCookie, expectedAccessToken = token)
+                expireSession(site, expectedAccessToken = token)
             }
         }
         throw err
@@ -304,15 +299,14 @@ class ApiClient private constructor(
         if (!needsRefresh) {
             return site.accessToken
         }
-        return refreshAccessToken(site.id, failedToken = site.accessToken)
+        return refreshAccessToken(site, failedToken = site.accessToken)
     }
 
-    private suspend fun refreshAccessToken(siteId: String, failedToken: String?): String {
+    private suspend fun refreshAccessToken(site: Site, failedToken: String?): String {
         return refreshMutex.withLock {
-            val latest = siteStore.getSite(siteId)
-                ?: throw ApiException("未找到站点信息", "AUTH_UNAUTHORIZED", 401)
-            if (!latest.isLoggedIn) {
-                throw ApiException("登录已过期，请重新登录", "AUTH_UNAUTHORIZED", 401)
+            val latest = checkActiveSite()
+            if (latest == null || latest.id != site.id || !SiteStore.isSameSession(latest, site.sessionVersion)) {
+                throw CancellationException("续期前登录状态已变更")
             }
             val nowSec = System.currentTimeMillis() / 1000L
             if (latest.accessToken.isNotBlank() &&
@@ -322,15 +316,8 @@ class ApiClient private constructor(
                 return@withLock latest.accessToken
             }
 
-            val startedRefreshCookie = latest.refreshCookie
-            val startedAccessToken = latest.accessToken
-
-            if (startedRefreshCookie.isBlank()) {
-                expireSession(
-                    siteId = siteId,
-                    expectedRefreshCookie = startedRefreshCookie,
-                    expectedAccessToken = startedAccessToken,
-                )
+            if (latest.refreshCookie.isBlank()) {
+                expireSession(latest)
                 throw ApiException("登录已过期，请重新登录", "AUTH_UNAUTHORIZED", 401)
             }
 
@@ -343,7 +330,6 @@ class ApiClient private constructor(
                     site = latest,
                     path = "/api/user/auth/refresh",
                     includeBearer = false,
-                    refreshCookie = startedRefreshCookie,
                 ),
                 allowRedirects = false,
                 deserializer = LoginResult.serializer(),
@@ -354,23 +340,17 @@ class ApiClient private constructor(
                 val loginData = raw.data
                 val rotatedCookie = extractRefreshCookie(raw.headers)
                 if (loginData.accessToken.isBlank()) {
-                    expireSession(
-                        siteId = siteId,
-                        expectedRefreshCookie = startedRefreshCookie,
-                        expectedAccessToken = startedAccessToken,
-                    )
+                    expireSession(latest)
                     throw ApiException("会话续期失败，请重新登录", "AUTH_UNAUTHORIZED", 401)
                 }
                 val updated = siteStore.updateSession(
-                    siteId = siteId,
+                    expected = latest,
                     accessToken = loginData.accessToken,
                     accessExpiresAt = loginData.accessExpiresAt,
                     refreshCookie = rotatedCookie,
                     sessionSid = loginData.session?.sid,
                     sessionExpiresAt = loginData.session?.expiresAt,
                     user = loginData.user,
-                    expectedRefreshCookie = startedRefreshCookie,
-                    expectedAccessToken = startedAccessToken,
                 ) ?: throw ApiException("登录状态已变更", "AUTH_UNAUTHORIZED", 401)
                 return@withLock updated.accessToken
             }
@@ -379,8 +359,8 @@ class ApiClient private constructor(
                 ?: throw result.exceptionOrNull()!!
 
             if (err.code == "AUTH_REFRESH_RACE") {
-                val rechecked = siteStore.getSite(siteId)
-                if (rechecked != null &&
+                val rechecked = siteStore.getSite(site.id)
+                if (rechecked != null && SiteStore.isSameSession(rechecked, site.sessionVersion) &&
                     rechecked.accessToken.isNotBlank() &&
                     rechecked.accessToken != failedToken
                 ) {
@@ -389,11 +369,7 @@ class ApiClient private constructor(
             }
 
             if (err.httpStatus == 401 || err.httpStatus == 403 || err.httpStatus == 409) {
-                expireSession(
-                    siteId = siteId,
-                    expectedRefreshCookie = startedRefreshCookie,
-                    expectedAccessToken = startedAccessToken,
-                )
+                expireSession(latest)
                 throw ApiException(
                     message = err.message.ifBlank { "登录已过期，请重新登录" },
                     code = err.code ?: "AUTH_SESSION_REVOKED",
@@ -404,18 +380,15 @@ class ApiClient private constructor(
         }
     }
 
-    private fun expireSession(
-        siteId: String,
-        expectedRefreshCookie: String? = null,
-        expectedAccessToken: String? = null,
-    ) {
+    private fun expireSession(site: Site, expectedAccessToken: String? = site.accessToken) {
         val cleared = siteStore.clearSession(
-            siteId = siteId,
-            expectedRefreshCookie = expectedRefreshCookie,
+            siteId = site.id,
+            sessionVersion = site.sessionVersion,
+            expectedRefreshCookie = site.refreshCookie.takeIf { expectedAccessToken == site.accessToken },
             expectedAccessToken = expectedAccessToken,
         )
         if (cleared) {
-            _authExpiredEvents.tryEmit(siteId)
+            _authExpiredEvents.tryEmit(site.id)
         }
     }
 

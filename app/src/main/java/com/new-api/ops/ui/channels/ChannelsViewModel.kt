@@ -15,9 +15,10 @@ import com.newapi.ops.data.model.ChannelPage
 import com.newapi.ops.ui.common.PagingState
 import com.newapi.ops.ui.common.UiAction
 import com.newapi.ops.ui.common.UiMessage
+import com.newapi.ops.ui.state.batchDeleteMessage
 import com.newapi.ops.ui.state.paging.PageBatch
 import com.newapi.ops.ui.state.paging.PageSession
-import com.newapi.ops.ui.state.paging.QueryDebouncer
+import com.newapi.ops.ui.state.paging.ListSearch
 import com.newapi.ops.ui.state.reconcileSelection
 import com.newapi.ops.ui.state.resolveFrozenTargets
 import com.newapi.ops.ui.state.toggleSelectAll
@@ -83,6 +84,13 @@ private fun ChannelsState.projection() = ChannelProjection(
     items = items,
 )
 
+/** 本地移除行时同步搜索结果总数，服务端分页游标在随后重载时重建。 */
+private fun ChannelsState.pagingAfterRemoval(projection: ChannelProjection): PagingState {
+    val remaining = projection.input.channels.size
+    val removed = channels.size - remaining
+    return paging.copy(totalCount = (paging.totalCount - removed).coerceAtLeast(remaining.toLong()))
+}
+
 data class ChannelsState(
     val paging: PagingState = PagingState(),
     val isBatchBusy: Boolean = false,
@@ -115,7 +123,7 @@ data class ChannelsState(
 
 /** 提示按钮对应的动作（纯数据）。 */
 private sealed interface ChannelsAction : UiAction {
-    data class UndoBatchStatus(val enableIds: List<Long>, val disableIds: List<Long>) : ChannelsAction
+    data class UndoBatchStatus(val ids: List<Long>, val previousStatus: Int) : ChannelsAction
     data class UndoBulkGroups(val records: List<GroupChangeRecord>) : ChannelsAction
 }
 
@@ -137,7 +145,12 @@ class ChannelsViewModel(
     val pendingChannelGroup = session.pendingChannelGroup
 
     private val pager = PageSession<ChannelQuery, Channel>(viewModelScope)
-    private val debouncer = QueryDebouncer(viewModelScope)
+    val search = ListSearch(
+        scope = viewModelScope,
+        query = { _state.value.query },
+        update = { open, text -> _state.update { it.copy(isSearching = open, query = text) } },
+        reload = { reload(showSkeleton = false) },
+    )
     private var countsJob: Job? = null
     private var lastObservedRevision = -1L
 
@@ -150,7 +163,7 @@ class ChannelsViewModel(
         session.consumeChannelGroupFilter(request.id)
         val site = container.siteStore.getSite(siteId) ?: return
         if (!site.isLoggedIn || !site.isAdmin) return
-        debouncer.cancel()
+        search.cancelPending()
         lastObservedRevision = session.channelRevision.value
         _state.update {
             it.copy(
@@ -189,7 +202,7 @@ class ChannelsViewModel(
     }
 
     fun resetFilters() {
-        debouncer.cancel()
+        search.cancelPending()
         _state.update {
             it.copy(
                 isSearching = false,
@@ -201,24 +214,6 @@ class ChannelsViewModel(
             )
         }
         reload(showSkeleton = false)
-    }
-
-    fun setSearching(open: Boolean) {
-        if (!open && _state.value.query.isNotEmpty()) {
-            _state.update { it.copy(isSearching = false, query = "") }
-            debouncer.commitNow { reload(showSkeleton = false) }
-        } else {
-            _state.update { it.copy(isSearching = open) }
-        }
-    }
-
-    fun updateQuery(newQuery: String) {
-        _state.update { it.copy(query = newQuery) }
-        debouncer.schedule { reload(showSkeleton = false) }
-    }
-
-    fun submitSearch() {
-        debouncer.commitNow { reload(showSkeleton = false) }
     }
 
     fun setStatusFilter(filter: ChannelStatusFilter) {
@@ -525,42 +520,55 @@ class ChannelsViewModel(
     fun batchSetStatus(targetStatus: Int) {
         val selected = selectedChannels()
         if (selected.isEmpty() || _state.value.isBatchBusy) return
-        val ids = selected.map { it.id }
-        val prevEnabledIds = selected.filter { it.isEnabled }.map { it.id }
-        val prevManualDisabledIds = selected.filter { it.isManualDisabled }.map { it.id }
+        val verb = if (targetStatus == Channel.STATUS_ENABLED) "启用" else "禁用"
+        val targets = selected.filter { it.status != targetStatus }
+        if (targets.isEmpty()) {
+            _state.update { it.copy(selectedIds = emptySet(), message = UiMessage("所选渠道均已$verb")) }
+            return
+        }
+        val ids = targets.map { it.id }
+        val previousStatus = if (targetStatus == Channel.STATUS_ENABLED) Channel.STATUS_MANUAL_DISABLED else Channel.STATUS_ENABLED
 
         viewModelScope.launch {
             _state.update { it.copy(isBatchBusy = true) }
             try {
-                batchEditor.setStatus(ids, targetStatus)
-                notifySelfChannelChange()
-                val verb = if (targetStatus == Channel.STATUS_ENABLED) "启用" else "禁用"
-                val hasUndo = prevEnabledIds.isNotEmpty() || prevManualDisabledIds.isNotEmpty()
+                val changed = batchEditor.setStatus(ids, targetStatus)
+                if (changed > 0) notifySelfChannelChange()
+                val complete = changed == ids.size
+                // 接口只能恢复启用或手动禁用，且部分成功时无法确定具体改了哪些渠道。
+                val canUndo = complete && targets.all { it.status == previousStatus }
+                val query = pager.shownQuery ?: _state.value.toQuery()
+                val changedIds = if (complete) ids.toSet() else emptySet()
                 commitProjection(
                     next = { st ->
-                        ChannelProjectionInput(
-                            channels = filterClientStatus(
-                                st.channels.map { c ->
-                                    if (c.id in ids) c.copy(status = targetStatus) else c
-                                },
-                                st.statusFilter,
-                            ),
-                            testingIds = st.testingIds,
-                            inlineTestErrors = st.inlineTestErrors,
-                        )
+                        val channels = if (complete) {
+                            val updated = st.channels.map { c ->
+                                if (c.id in changedIds) c.copy(status = targetStatus) else c
+                            }
+                            filterClientStatus(updated, query.status)
+                        } else {
+                            st.channels
+                        }
+                        ChannelProjectionInput(channels, st.testingIds, st.inlineTestErrors)
                     },
-                ) { st, _ ->
+                ) { st, projection ->
                     st.copy(
                         isBatchBusy = false,
                         selectedIds = emptySet(),
+                        paging = st.pagingAfterRemoval(projection),
                         message = UiMessage(
-                            text = "已$verb ${ids.size} 个渠道",
-                            actionLabel = if (hasUndo) "撤销" else null,
-                            action = if (hasUndo) ChannelsAction.UndoBatchStatus(prevEnabledIds, prevManualDisabledIds) else null,
+                            text = if (complete) "已$verb $changed 个渠道" else "批量${verb}：${ids.size} 个渠道中有 $changed 个状态变化",
+                            actionLabel = if (canUndo) "撤销" else null,
+                            action = if (canUndo) ChannelsAction.UndoBatchStatus(ids, previousStatus) else null,
                         ),
                     )
                 }
-                refreshStatusCounts(pager.shownQuery ?: _state.value.toQuery())
+                val current = _state.value
+                if (!complete || query.status != ChannelStatusFilter.All || query != current.toQuery() || current.paging.isRefreshing) {
+                    reload(showSkeleton = false)
+                } else {
+                    refreshStatusCounts(query)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -576,25 +584,30 @@ class ChannelsViewModel(
 
     fun onMessageAction(action: UiAction) {
         when (action) {
-            is ChannelsAction.UndoBatchStatus -> restoreBatchStatus(action.enableIds, action.disableIds)
+            is ChannelsAction.UndoBatchStatus -> restoreBatchStatus(action.ids, action.previousStatus)
             is ChannelsAction.UndoBulkGroups -> restoreBulkGroups(action.records)
         }
     }
 
-    private fun restoreBatchStatus(enableIds: List<Long>, disableIds: List<Long>) {
+    private fun restoreBatchStatus(ids: List<Long>, previousStatus: Int) {
+        if (_state.value.isBatchBusy) return
         viewModelScope.launch {
+            _state.update { it.copy(isBatchBusy = true) }
             try {
-                batchEditor.restoreStatus(enableIds, disableIds)
-                notifySelfChannelChange()
-                reload(showSkeleton = false)
-                _state.update {
-                    it.copy(message = UiMessage(text = "已撤销批量状态修改"))
+                val restored = batchEditor.setStatus(ids, previousStatus)
+                if (restored > 0) notifySelfChannelChange()
+                val text = if (restored == ids.size) {
+                    "已撤销 $restored 个渠道的状态修改"
+                } else {
+                    "撤销状态修改：${ids.size} 个渠道中有 $restored 个状态变化"
                 }
+                _state.update { it.copy(isBatchBusy = false, message = UiMessage(text)) }
+                reload(showSkeleton = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(message = UiMessage(text = shortenServerMessage(e.message ?: "撤销失败")))
+                    it.copy(isBatchBusy = false, message = UiMessage(text = shortenServerMessage(e.message ?: "撤销失败")))
                 }
             }
         }
@@ -609,23 +622,25 @@ class ChannelsViewModel(
             _state.update { it.copy(selectedIds = emptySet(), message = UiMessage("所选渠道已不在当前列表，未删除")) }
             return
         }
-        val skippedNote = if (resolved.stale > 0) "，${resolved.stale} 个已不在列表中，已跳过" else ""
 
         viewModelScope.launch {
             _state.update { it.copy(isBatchBusy = true) }
             try {
                 val deleted = batchEditor.deleteBatch(ids)
-                notifySelfChannelChange()
-                // 删除：原始列表去掉目标渠道，行按 id 重新对齐（其余字段沿用最新状态）。
+                if (deleted > 0) notifySelfChannelChange()
+                // 只有全量删除才知道哪些行可以立即移除，其他情况等重载确认。
+                val removed = if (deleted == ids.size) ids.toSet() else emptySet()
                 commitProjection(
                     next = { st ->
-                        ChannelProjectionInput(st.channels.filterNot { it.id in ids }, st.testingIds, st.inlineTestErrors)
+                        val remaining = if (removed.isEmpty()) st.channels else st.channels.filterNot { it.id in removed }
+                        ChannelProjectionInput(remaining, st.testingIds, st.inlineTestErrors)
                     },
-                ) { st, _ ->
+                ) { st, projection ->
                     st.copy(
                         isBatchBusy = false,
                         selectedIds = emptySet(),
-                        message = UiMessage(text = "已删除 ${if (deleted > 0) deleted else ids.size} 个渠道$skippedNote"),
+                        paging = st.pagingAfterRemoval(projection),
+                        message = UiMessage(batchDeleteMessage("渠道", ids.size, deleted, resolved.stale)),
                     )
                 }
                 reload(showSkeleton = false)
@@ -694,27 +709,31 @@ class ChannelsViewModel(
                 notifySelfChannelChange()
             }
             val updatedMap = result.succeeded.associate { it.channelId to it.appliedGroup }
+            val shownGroup = pager.shownQuery?.group
             commitProjection(
                 next = { st ->
                     val updatedList = st.channels.map { c ->
                         val nextG = updatedMap[c.id]
                         if (nextG != null) c.copy(group = nextG) else c
                     }.let { list ->
-                        val grp = st.selectedGroup
-                        if (grp != null) list.filter { grp in it.groupList } else list
+                        if (shownGroup != null) list.filter { shownGroup in it.groupList } else list
                     }
                     ChannelProjectionInput(updatedList, st.testingIds, st.inlineTestErrors)
                 },
-            ) { st, _ ->
+            ) { st, projection ->
                 st.copy(
                     isBatchBusy = false,
                     selectedIds = emptySet(),
+                    paging = st.pagingAfterRemoval(projection),
                     message = UiMessage(
                         text = result.formatSummary(),
                         actionLabel = if (result.succeeded.isNotEmpty()) "撤销" else null,
                         action = if (result.succeeded.isNotEmpty()) ChannelsAction.UndoBulkGroups(result.succeeded) else null,
                     ),
                 )
+            }
+            if (updatedMap.isNotEmpty() && (shownGroup != null || _state.value.selectedGroup != null)) {
+                reload(showSkeleton = false)
             }
         }
     }

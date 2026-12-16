@@ -37,9 +37,10 @@ data class TokenHighlightRequest(
 /** 一个站点的各领域 API，共用该站点的 [com.newapi.ops.data.ApiClient]（包括续期锁）。 */
 class SiteApis(
     siteId: String,
+    sessionVersion: Long,
     container: AppContainer,
 ) {
-    private val apiClient = container.apiClient.forSite(siteId)
+    private val apiClient = container.apiClient.forSite(siteId, sessionVersion)
     val authApi = AuthApi(apiClient)
     val dashboardApi = DashboardApi(apiClient)
     val channelApi = ChannelApi(apiClient)
@@ -65,9 +66,10 @@ class SiteApis(
  */
 class SiteSession(
     val siteId: String,
+    val sessionVersion: Long,
     container: AppContainer,
 ) {
-    val apis = SiteApis(siteId, container)
+    val apis = SiteApis(siteId, sessionVersion, container)
 
     // —— 资源版本：本会话内某类资源被修改后递增，相关页面据此刷新 ——
 

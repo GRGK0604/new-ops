@@ -61,14 +61,8 @@ data class AdminUser(
     val effectiveName: String
         get() = displayName.ifBlank { username }
 
-    val initial: String
-        get() = effectiveName.firstOrNull()?.uppercase() ?: "?"
-
     val isDeleted: Boolean
         get() = !deletedAt.isNullOrBlank()
-
-    val isEnabled: Boolean
-        get() = status == 1 && !isDeleted
 
     val isDisabled: Boolean
         get() = status == 2 && !isDeleted

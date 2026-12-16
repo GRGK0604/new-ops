@@ -18,7 +18,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import com.newapi.ops.ui.state.paging.PageBatch
 import com.newapi.ops.ui.state.paging.PageSession
-import com.newapi.ops.ui.state.paging.QueryDebouncer
+import com.newapi.ops.ui.state.paging.ListSearch
 import com.newapi.ops.util.runSuspendCatching
 import com.newapi.ops.util.shortenServerMessage
 import kotlinx.coroutines.CancellationException
@@ -109,7 +109,12 @@ class UsersViewModel(
     val userRevision = session.userRevision
 
     private val pager = PageSession<UserQuery, AdminUser>(viewModelScope)
-    private val debouncer = QueryDebouncer(viewModelScope)
+    val search = ListSearch(
+        scope = viewModelScope,
+        query = { _state.value.query },
+        update = { open, text -> _state.update { it.copy(isSearching = open, query = text) } },
+        reload = { reload(showSkeleton = false) },
+    )
     private var lastObservedRevision = -1L
 
     init {
@@ -129,24 +134,6 @@ class UsersViewModel(
     fun refresh() {
         loadGroups()
         reload(showSkeleton = false, showRefreshIndicator = true)
-    }
-
-    fun setSearching(open: Boolean) {
-        if (!open && _state.value.query.isNotEmpty()) {
-            _state.update { it.copy(isSearching = false, query = "") }
-            debouncer.commitNow { reload(showSkeleton = false) }
-        } else {
-            _state.update { it.copy(isSearching = open) }
-        }
-    }
-
-    fun updateQuery(newQuery: String) {
-        _state.update { it.copy(query = newQuery) }
-        debouncer.schedule { reload(showSkeleton = false) }
-    }
-
-    fun submitSearch() {
-        debouncer.commitNow { reload(showSkeleton = false) }
     }
 
     fun setStatusFilter(filter: UserStatusFilter) {
@@ -174,7 +161,7 @@ class UsersViewModel(
     }
 
     fun resetFilters() {
-        debouncer.cancel()
+        search.cancelPending()
         _state.update {
             it.copy(
                 isSearching = false,

@@ -13,6 +13,7 @@ import com.newapi.ops.ui.common.SheetSubmitState
 import com.newapi.ops.ui.common.UiMessage
 import com.newapi.ops.ui.state.ReadGeneration
 import com.newapi.ops.util.formatPriceNumber
+import com.newapi.ops.util.modelRatioToUsdPerMillion
 import com.newapi.ops.util.runSuspendCatching
 import com.newapi.ops.util.shortenServerMessage
 import kotlinx.coroutines.CancellationException
@@ -251,6 +252,9 @@ class ModelPricingViewModel(
             try {
                 if (perCall && modelPrice == null) throw ApiException("请输入单次价格")
                 if (!perCall && modelRatio == null) throw ApiException("请输入模型倍率")
+                if (listOfNotNull(modelRatio, completionRatio, modelPrice).any { !it.isFinite() || it < 0.0 }) {
+                    throw ApiException("价格和倍率必须为有限非负数")
+                }
 
                 // 保存前重读最新原文，只在最新的表上合并这一个模型；其他管理员在这期间改过的模型不受影响。
                 val latest = decodePricingTables(json, operations.getOptionsMap())
@@ -336,8 +340,8 @@ class ModelPricingViewModel(
                 else -> {
                     val rv = r ?: 0.0
                     val cv = c ?: 1.0
-                    val inputPerM = rv * 2.0
-                    val outputPerM = rv * 2.0 * cv
+                    val inputPerM = modelRatioToUsdPerMillion(rv)
+                    val outputPerM = inputPerM * cv
                     "$${formatPriceNumber(inputPerM)} / $${formatPriceNumber(outputPerM)}" to null
                 }
             }

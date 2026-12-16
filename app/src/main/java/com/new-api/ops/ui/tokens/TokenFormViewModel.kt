@@ -29,6 +29,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 enum class QuotaPreset(val label: String, val amount: Double?) {
     Unlimited("无限", null),
@@ -38,13 +39,15 @@ enum class QuotaPreset(val label: String, val amount: Double?) {
     Custom("自定义", null),
 }
 
-enum class ExpiryPreset(val label: String, val days: Long?) {
-    Keep("保持当前", null),
-    Never("永不过期", -1L),
-    OneDay("1 天", 1L),
-    SevenDays("7 天", 7L),
-    ThirtyDays("30 天", 30L),
-    Custom("自定义", null),
+enum class ExpiryPreset(val label: String, val days: Long = 0L) {
+    Keep("保持当前"),
+    Never("永不过期"),
+    OneDay(1L),
+    SevenDays(7L),
+    ThirtyDays(30L),
+    Custom("自定义");
+
+    constructor(days: Long) : this("$days 天", days)
 }
 
 data class TokenFormDraft(
@@ -78,7 +81,6 @@ data class TokenFormState(
     val existingToken: Token? = null,
     val draft: TokenFormDraft = TokenFormDraft(),
     val initialDraft: TokenFormDraft = TokenFormDraft(),
-    val quotaEdited: Boolean = false,
     val advancedExpanded: Boolean = false,
     val groupOptions: List<UserGroupOption> = emptyList(),
     val autoGroupCandidates: List<String> = emptyList(),
@@ -200,7 +202,6 @@ class TokenFormViewModel(
                         existingToken = existing,
                         draft = draft,
                         initialDraft = draft,
-                        quotaEdited = false,
                         advancedExpanded = hasAdvanced,
                         groupOptions = mergedGroups,
                         autoGroupCandidates = autoInfo?.groups.orEmpty(),
@@ -227,10 +228,8 @@ class TokenFormViewModel(
 
     fun selectQuotaPreset(preset: QuotaPreset) {
         _state.update {
-            val changed = preset != it.draft.quotaPreset
             it.copy(
                 draft = it.draft.copy(quotaPreset = preset),
-                quotaEdited = it.quotaEdited || changed,
                 quotaError = null,
             )
         }
@@ -238,10 +237,8 @@ class TokenFormViewModel(
 
     fun updateCustomQuota(value: String) {
         _state.update {
-            val changed = value != it.draft.customQuotaText
             it.copy(
                 draft = it.draft.copy(customQuotaText = value),
-                quotaEdited = it.quotaEdited || changed,
                 quotaError = null,
             )
         }
@@ -340,16 +337,15 @@ class TokenFormViewModel(
             return
         }
 
-        // 服务端的 PUT /api/token/ 总会写 remain_quota。额度没被编辑时，提交前重新 GET 一次，
-        // 用最新的 remain_quota 和 unlimited 发送，避免把打开页面后已消费的额度加回去。
-        // 最后一次 GET 与 PUT 之间仍有极短的竞争窗口，彻底消除需要服务端支持部分更新。
+        // 原始展示值可能经过舍入。切回初始输入时直接使用原值，不做有损的反向换算。
         val existing = st.existingToken
-        val keepOriginalQuota = st.isEdit && existing != null && !st.quotaEdited
-        val unlimited = if (keepOriginalQuota) existing.unlimitedQuota else draft.quotaPreset == QuotaPreset.Unlimited
-        val remainQuota: Long = if (keepOriginalQuota) {
-            existing.remainQuota
-        } else if (unlimited) {
+        val unlimited = draft.quotaPreset == QuotaPreset.Unlimited
+        val remainQuota = if (unlimited) {
             0L
+        } else if (existing != null && draft.quotaPreset == st.initialDraft.quotaPreset &&
+            draft.customQuotaText.trim() == st.initialDraft.customQuotaText
+        ) {
+            existing.remainQuota
         } else {
             val amount = when (draft.quotaPreset) {
                 QuotaPreset.Custom -> draft.customQuotaText.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
@@ -371,16 +367,21 @@ class TokenFormViewModel(
                 _state.update { it.copy(quotaError = "额度过大，请调小后再试", validationTick = it.validationTick + 1) }
                 return
             }
+            if (!allowZero && quota == 0L) {
+                _state.update { it.copy(quotaError = "额度换算后为 0，请调大后再试", validationTick = it.validationTick + 1) }
+                return
+            }
             quota
         }
+        // PUT 总会写额度。切回原额度（包括等值的预设或不同写法）也要重新 GET，避免加回已消费值。
+        // GET 与 PUT 间的竞争窗口仍需服务端支持部分更新才能消除。
+        val keepOriginalQuota = existing != null && unlimited == existing.unlimitedQuota &&
+            (unlimited || remainQuota == existing.remainQuota)
 
         val nowSec = System.currentTimeMillis() / 1000L
-        val expiredTime: Long = when (draft.expiryPreset) {
+        val expiredTime: Long = when (val preset = draft.expiryPreset) {
             ExpiryPreset.Keep -> st.existingToken?.expiredTime ?: -1L
             ExpiryPreset.Never -> -1L
-            ExpiryPreset.OneDay -> nowSec + 86_400L
-            ExpiryPreset.SevenDays -> nowSec + 7L * 86_400L
-            ExpiryPreset.ThirtyDays -> nowSec + 30L * 86_400L
             ExpiryPreset.Custom -> {
                 val date = draft.customExpiryDate
                 if (date == null) {
@@ -396,6 +397,7 @@ class TokenFormViewModel(
                 }
                 endOfDay
             }
+            else -> nowSec + TimeUnit.DAYS.toSeconds(preset.days)
         }
 
         val models = draft.selectedModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -466,7 +468,6 @@ class TokenFormViewModel(
                         it.copy(
                             isSaving = false,
                             initialDraft = draft,
-                            quotaEdited = false,
                             savedMessage = "已保存「$name」",
                         )
                     }
@@ -522,22 +523,39 @@ class TokenFormViewModel(
     }
 
     companion object {
-        private val IPV4_PART = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})(/(\\d{1,2}))?$")
-        private val IPV6_CHARS = Regex("^[0-9a-fA-F:]+(/(\\d{1,3}))?$")
+        private val IPV4_OCTET = Regex("0|[1-9][0-9]{0,2}")
+        private val IPV6_GROUP = Regex("[0-9a-fA-F]{1,4}")
+
+        private fun isValidIpv4(host: String): Boolean {
+            val octets = host.split('.')
+            return octets.size == 4 && octets.all { IPV4_OCTET.matches(it) && it.toInt() <= 255 }
+        }
+
+        // 只解析地址字面量，不做 DNS 查询。IPv6 末尾的点分 IPv4 占两个 16 位分组。
+        private fun isValidIpv6(host: String): Boolean {
+            val address = if ('.' in host) {
+                if (!isValidIpv4(host.substringAfterLast(':'))) return false
+                host.substringBeforeLast(':') + ":0:0"
+            } else {
+                host
+            }
+            val halves = address.split("::")
+            if (halves.size > 2) return false
+            val groups = halves.filter { it.isNotEmpty() }.flatMap { it.split(':') }
+            val validSize = if (halves.size == 2) groups.size < 8 else groups.size == 8
+            return validSize && groups.all { IPV6_GROUP.matches(it) }
+        }
 
         private fun isValidIpOrCidr(entry: String): Boolean {
-            val v4 = IPV4_PART.matchEntire(entry)
-            if (v4 != null) {
-                val octetsOk = (1..4).all { (v4.groupValues[it].toIntOrNull() ?: -1) in 0..255 }
-                val prefixStr = v4.groupValues[6]
-                val prefixOk = prefixStr.isEmpty() || (prefixStr.toIntOrNull() ?: -1) in 0..32
-                return octetsOk && prefixOk
-            }
-            val v6 = IPV6_CHARS.matchEntire(entry) ?: return false
             val host = entry.substringBefore('/')
-            if (':' !in host) return false
-            val prefixStr = v6.groupValues[2]
-            return prefixStr.isEmpty() || (prefixStr.toIntOrNull() ?: -1) in 0..128
+            if (host.length !in 2..45) return false
+            val ipv6 = ':' in host
+            if ('/' in entry) {
+                val prefix = entry.substringAfter('/')
+                val max = if (ipv6) 128 else 32
+                if (prefix.length !in 1..3 || prefix.any { it !in '0'..'9' } || prefix.toInt() > max) return false
+            }
+            return if (ipv6) isValidIpv6(host) else isValidIpv4(host)
         }
 
         fun isTokensDisplay(status: SiteStatus?): Boolean = isTokensQuotaDisplay(status)

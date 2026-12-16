@@ -144,7 +144,7 @@ class ChannelDetailViewModel(
                         isTesting = false,
                         lastTestFailed = false,
                         channel = updated,
-                        message = if (ch.isAutoDisabled) {
+                        message = if (updated?.isAutoDisabled == true) {
                             UiMessage(
                                 text = "#${ch.id} 测速通过（${formatLatency(latencyMs)}），可重新启用",
                                 actionLabel = "启用",
@@ -190,19 +190,23 @@ class ChannelDetailViewModel(
 
         viewModelScope.launch {
             reads.invalidate()
-            _state.update { it.copy(isToggling = true, channel = ch.copy(status = targetStatus)) }
+            _state.update { it.copy(isToggling = true, channel = it.channel?.copy(status = targetStatus)) }
             try {
-                apis.channelApi.setStatus(ch.id, targetStatus)
+                val changed = apis.channelApi.setStatus(ch.id, targetStatus)
                 notifySelfChannelChange()
-                val refreshed = runSuspendCatching { apis.channelApi.getById(ch.id) }.getOrNull()
+                // 只补充与状态相关的禁用原因和时间，整条 GET 可能早于并行的测速或余额刷新。
+                val otherInfo = runSuspendCatching { apis.channelApi.getById(ch.id) }.getOrNull()
+                    ?.takeIf { it.status == targetStatus }?.otherInfo
                 // 操作结果优先：操作期间发起的其他读一律作废。
                 reads.invalidate()
                 val verb = if (targetStatus == Channel.STATUS_ENABLED) "已启用" else "已禁用"
-                val canUndo = showUndo && (prevStatus == Channel.STATUS_ENABLED || prevStatus == Channel.STATUS_MANUAL_DISABLED)
+                val canUndo = changed && showUndo && (ch.isEnabled || ch.isManualDisabled)
                 _state.update { st ->
                     st.copy(
                         isToggling = false,
-                        channel = refreshed ?: st.channel,
+                        channel = st.channel?.let { current ->
+                            current.copy(status = targetStatus, otherInfo = otherInfo ?: current.otherInfo)
+                        },
                         message = UiMessage(
                             text = "${verb}渠道 #${ch.id} ${ch.name}",
                             actionLabel = if (canUndo) "撤销" else null,
@@ -217,7 +221,7 @@ class ChannelDetailViewModel(
                 _state.update {
                     it.copy(
                         isToggling = false,
-                        channel = ch.copy(status = prevStatus),
+                        channel = it.channel?.copy(status = prevStatus),
                         message = UiMessage(shortenServerMessage(e.message ?: "切换状态失败")),
                     )
                 }

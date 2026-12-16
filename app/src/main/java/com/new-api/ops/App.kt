@@ -40,7 +40,7 @@ class AppContainer(context: Context) {
     val uiPreferences = UiPreferences(context)
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -54,6 +54,7 @@ class AppContainer(context: Context) {
     fun logout(site: Site) {
         val cleared = siteStore.clearSession(
             siteId = site.id,
+            sessionVersion = site.sessionVersion,
             expectedRefreshCookie = site.refreshCookie,
             expectedAccessToken = site.accessToken,
         )
@@ -75,10 +76,11 @@ class AppContainer(context: Context) {
 
     suspend fun refreshStatus(site: Site): SiteStatus {
         val status = authApi.getStatus(site.baseUrl)
-        if (siteStore.getSite(site.id) == null) return status
+        val current = siteStore.getSite(site.id) ?: return status
+        if (!SiteStore.isSameSession(current, site.sessionVersion)) return status
         cacheStatus(site.id, status)
         if (status.systemName.isNotBlank() || status.version.isNotBlank()) {
-            siteStore.updateSite(site.id) {
+            siteStore.updateSite(site.id, site.sessionVersion) {
                 it.copy(
                     name = status.systemName.ifBlank { it.name },
                     version = status.version.ifBlank { it.version },

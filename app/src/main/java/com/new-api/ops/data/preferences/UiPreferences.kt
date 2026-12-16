@@ -1,6 +1,7 @@
 package com.newapi.ops.data.preferences
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,13 +20,13 @@ class UiPreferences(context: Context) {
     val longPressHintSeen: StateFlow<Boolean> = _longPressHintSeen.asStateFlow()
 
     fun setThemeMode(mode: ThemeMode) {
-        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        prefs.edit { putString(KEY_THEME_MODE, mode.name) }
         _themeMode.value = mode
     }
 
     fun markLongPressHintSeen() {
         if (_longPressHintSeen.value) return
-        prefs.edit().putBoolean(KEY_LONG_PRESS_HINT_SEEN, true).apply()
+        prefs.edit { putBoolean(KEY_LONG_PRESS_HINT_SEEN, true) }
         _longPressHintSeen.value = true
     }
 

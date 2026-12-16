@@ -15,9 +15,10 @@ import com.newapi.ops.ui.common.ClipboardCopy
 import com.newapi.ops.ui.common.PagingState
 import com.newapi.ops.ui.common.StatusLevel
 import com.newapi.ops.ui.common.UiMessage
+import com.newapi.ops.ui.state.batchDeleteMessage
 import com.newapi.ops.ui.state.paging.PageBatch
 import com.newapi.ops.ui.state.paging.PageSession
-import com.newapi.ops.ui.state.paging.QueryDebouncer
+import com.newapi.ops.ui.state.paging.ListSearch
 import com.newapi.ops.ui.state.reconcileSelection
 import com.newapi.ops.ui.state.resolveFrozenTargets
 import com.newapi.ops.ui.state.toggleSelectAll
@@ -100,13 +101,17 @@ class TokensViewModel(
     val state: StateFlow<TokensState> = _state.asStateFlow()
 
     val currentSite = container.siteStore.siteFlow(siteId, viewModelScope)
-    val statuses = container.statuses
     val tokenRevision = session.tokenRevision
     val tokenHighlight = session.tokenHighlight
 
     /** 分页会话的查询只有搜索词；状态筛选和排序是本地投影。 */
     private val pager = PageSession<String, Token>(viewModelScope)
-    private val debouncer = QueryDebouncer(viewModelScope)
+    val search = ListSearch(
+        scope = viewModelScope,
+        query = { _state.value.query },
+        update = { open, text -> _state.update { it.copy(isSearching = open, query = text) } },
+        reload = { reload(showSkeleton = false) },
+    )
     private var lastObservedRevision = -1L
 
     init {
@@ -161,7 +166,7 @@ class TokensViewModel(
     }
 
     fun resetFilters() {
-        debouncer.cancel()
+        search.cancelPending()
         _state.update {
             it.copy(
                 isSearching = false,
@@ -171,24 +176,6 @@ class TokensViewModel(
             )
         }
         reload(showSkeleton = false)
-    }
-
-    fun setSearching(open: Boolean) {
-        if (!open && _state.value.query.isNotEmpty()) {
-            _state.update { it.copy(isSearching = false, query = "") }
-            debouncer.commitNow { reload(showSkeleton = false) }
-        } else {
-            _state.update { it.copy(isSearching = open) }
-        }
-    }
-
-    fun updateQuery(newQuery: String) {
-        _state.update { it.copy(query = newQuery) }
-        debouncer.schedule { reload(showSkeleton = false) }
-    }
-
-    fun submitSearch() {
-        debouncer.commitNow { reload(showSkeleton = false) }
     }
 
     fun setStatusFilter(filter: TokenStatusFilter) {
@@ -529,26 +516,29 @@ class TokensViewModel(
             _state.update { it.copy(selectedIds = emptySet(), message = UiMessage("所选令牌已不在当前列表，未删除")) }
             return
         }
-        val skippedNote = if (resolved.stale > 0) "，${resolved.stale} 个已不在列表中，已跳过" else ""
 
         viewModelScope.launch {
             _state.update { it.copy(isBatchBusy = true) }
             try {
                 val deleted = apis.tokenApi.deleteBatch(ids)
-                notifySelfTokenChange()
-                val removedCount = if (deleted > 0) deleted else ids.size
+                if (deleted > 0) notifySelfTokenChange()
+                val message = UiMessage(batchDeleteMessage("令牌", ids.size, deleted, resolved.stale))
+                val removed = if (deleted == ids.size) ids.toSet() else emptySet()
                 _state.update { st ->
-                    val nextRaw = st.rawTokens.filterNot { it.id in ids }
+                    val done = st.copy(isBatchBusy = false, selectedIds = emptySet(), message = message)
+                    // 服务端只返回数量，部分删除时等重载确认实际被删除的令牌。
+                    if (removed.isEmpty()) return@update done
+                    val nextRaw = st.rawTokens.filterNot { it.id in removed }
+                    val removedCount = st.rawTokens.size - nextRaw.size
+                    val total = (st.paging.totalCount - removedCount).coerceAtLeast(nextRaw.size.toLong())
                     val nowSec = st.snapshotNowSec
                     val nextTokens = applyFilterAndSort(nextRaw, st.statusFilter, st.sort, nowSec)
-                    st.copy(
-                        isBatchBusy = false,
-                        selectedIds = emptySet(),
+                    done.copy(
+                        paging = st.paging.copy(totalCount = total),
                         rawTokens = nextRaw,
                         tokens = nextTokens,
                         items = buildTokenItems(nextTokens, container.statuses.value[siteId], nowSec, ZoneId.systemDefault()),
-                        statusCounts = computeStatusCounts(nextRaw, (st.paging.totalCount - removedCount).coerceAtLeast(0L), st.paging.hasMore, nowSec),
-                        message = UiMessage("已删除 $removedCount 个令牌$skippedNote"),
+                        statusCounts = computeStatusCounts(nextRaw, total, st.paging.hasMore, nowSec),
                     )
                 }
                 reload(showSkeleton = false)

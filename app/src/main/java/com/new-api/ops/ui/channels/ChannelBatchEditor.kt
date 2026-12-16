@@ -66,18 +66,8 @@ data class BulkGroupUndoResult(
 class ChannelBatchEditor(
     private val channelApi: ChannelApi,
 ) {
-    suspend fun setStatus(ids: List<Long>, targetStatus: Int) {
+    suspend fun setStatus(ids: List<Long>, targetStatus: Int): Int =
         channelApi.batchSetStatus(ids, targetStatus)
-    }
-
-    suspend fun restoreStatus(enableIds: List<Long>, disableIds: List<Long>) {
-        if (enableIds.isNotEmpty()) {
-            channelApi.batchSetStatus(enableIds, Channel.STATUS_ENABLED)
-        }
-        if (disableIds.isNotEmpty()) {
-            channelApi.batchSetStatus(disableIds, Channel.STATUS_MANUAL_DISABLED)
-        }
-    }
 
     suspend fun deleteBatch(ids: List<Long>): Int = channelApi.deleteBatch(ids)
 

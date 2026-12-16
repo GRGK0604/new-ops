@@ -132,8 +132,8 @@ private val SubtitleWidths = floatArrayOf(0.80f, 0.66f, 0.56f, 0.74f, 0.60f, 0.7
  */
 @Composable
 fun SkeletonList(
-    count: Int = 10,
     modifier: Modifier = Modifier,
+    count: Int = 10,
     showHeader: Boolean = false,
     showSummary: Boolean = false,
     showDot: Boolean = true,

@@ -10,6 +10,7 @@ import com.newapi.ops.SiteSession
 import com.newapi.ops.data.PartialSaveException
 import com.newapi.ops.ui.common.SheetSubmitState
 import com.newapi.ops.ui.common.UiMessage
+import com.newapi.ops.ui.state.ReadGeneration
 import com.newapi.ops.util.runSuspendCatching
 import com.newapi.ops.util.shortenServerMessage
 import kotlinx.coroutines.CancellationException
@@ -48,6 +49,9 @@ class SystemSettingsViewModel(
 
     private val _state = MutableStateFlow(SystemSettingsState())
     val state: StateFlow<SystemSettingsState> = _state.asStateFlow()
+    private val reads = ReadGeneration()
+    // 部分保存后若回读也失败，未确认的键即使改回原值，也必须提交或重新读到才能确认。
+    private var unconfirmedCheckinKeys: Set<String> = emptySet()
 
     val currentSite = container.siteStore.siteFlow(siteId, viewModelScope)
     val statuses = container.statuses
@@ -56,15 +60,13 @@ class SystemSettingsViewModel(
         load(showSkeleton = true)
     }
 
-
     fun refresh() = load(showSkeleton = false)
 
-    /** 每次加载或开始保存都加一；加载结果只在代次没变时写回，避免保存前发出的旧读覆盖刚保存的值。 */
-    private var loadGeneration = 0L
-
     private fun load(showSkeleton: Boolean) {
-        val generation = ++loadGeneration
+        if (_state.value.savingKeys.isNotEmpty()) return
+        val token = reads.startRead()
         viewModelScope.launch {
+            if (!reads.isCurrent(token)) return@launch
             _state.update {
                 it.copy(
                     isLoading = showSkeleton && it.options.isEmpty(),
@@ -74,10 +76,8 @@ class SystemSettingsViewModel(
             }
             try {
                 val map = apis.optionApi.getOptionsMap()
-                if (generation != loadGeneration) {
-                    _state.update { it.copy(isLoading = false, isRefreshing = false) }
-                    return@launch
-                }
+                if (!reads.isCurrent(token)) return@launch
+                unconfirmedCheckinKeys = unconfirmedCheckinKeys - map.keys
                 _state.update {
                     it.copy(
                         isLoading = false,
@@ -89,6 +89,7 @@ class SystemSettingsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!reads.isCurrent(token)) return@launch
                 val msg = shortenServerMessage(e.message ?: "加载系统设置失败")
                 _state.update {
                     it.copy(
@@ -102,9 +103,15 @@ class SystemSettingsViewModel(
         }
     }
 
+    // 保存期间不发起整页读取。旧请求无论成功或失败，都不能覆盖写入或新请求的加载态。
+    private fun invalidateLoad() {
+        reads.invalidate()
+        _state.update { it.copy(isLoading = false, isRefreshing = false) }
+    }
+
     fun toggleBool(key: String, shortName: String) {
         if (key in _state.value.savingKeys) return
-        loadGeneration++
+        invalidateLoad()
         val prevRaw = _state.value.options[key]
         val prevBool = _state.value.boolOf(key)
         val nextBool = !prevBool
@@ -139,8 +146,8 @@ class SystemSettingsViewModel(
         successMessage: String,
         fromSheet: Boolean = false,
     ) {
-        if (key in _state.value.savingKeys) return
-        loadGeneration++
+        if (key in _state.value.savingKeys || (fromSheet && _state.value.sheet.isSubmitting)) return
+        invalidateLoad()
         val prevRaw = _state.value.options[key]
 
         _state.update {
@@ -181,37 +188,50 @@ class SystemSettingsViewModel(
     }
 
     fun updateCheckinQuotaRange(minQuota: Long, maxQuota: Long) {
-        if (KEY_CHECKIN_MIN in _state.value.savingKeys || KEY_CHECKIN_MAX in _state.value.savingKeys) return
-        loadGeneration++
-        val prevMin = _state.value.options[KEY_CHECKIN_MIN]
-        val prevMax = _state.value.options[KEY_CHECKIN_MAX]
-
+        val current = _state.value
+        val desired = mapOf(KEY_CHECKIN_MIN to minQuota.toString(), KEY_CHECKIN_MAX to maxQuota.toString())
+        if (current.sheet.isSubmitting || desired.keys.any { it in current.savingKeys }) return
+        val writes = desired.filter { (key, value) ->
+            key in unconfirmedCheckinKeys || current.options[key] != value
+        }.toList()
+        if (writes.isEmpty()) {
+            _state.update { it.copy(sheet = it.sheet.succeeded()) }
+            emitMessage("签到奖励额度范围未变化")
+            return
+        }
+        invalidateLoad()
+        // 草稿留在弹层，options 只记录已确认的额度，防止重试时把未写入的值当成已保存。
         _state.update {
             it.copy(
-                options = it.options + (KEY_CHECKIN_MIN to minQuota.toString()) + (KEY_CHECKIN_MAX to maxQuota.toString()),
-                savingKeys = it.savingKeys + KEY_CHECKIN_MIN + KEY_CHECKIN_MAX,
+                savingKeys = it.savingKeys + desired.keys,
                 sheet = it.sheet.started(),
             )
         }
 
         viewModelScope.launch {
             try {
-                val writes = buildList {
-                    if (prevMin != minQuota.toString()) add(KEY_CHECKIN_MIN to minQuota.toString())
-                    if (prevMax != maxQuota.toString()) add(KEY_CHECKIN_MAX to maxQuota.toString())
-                }
                 apis.optionApi.updateOptionsInOrder(writes)
-                _state.update { it.copy(sheet = it.sheet.succeeded()) }
+                unconfirmedCheckinKeys = emptySet()
+                _state.update { it.copy(options = it.options + desired, sheet = it.sheet.succeeded()) }
                 emitMessage("已更新签到奖励额度范围")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PartialSaveException) {
-                // 服务端已保存了其中一个：不能整体还原，重新读取权威值显示。
-                load(showSkeleton = false)
-                _state.update { it.copy(sheet = it.sheet.failed(e.describe(::checkinKeyLabel))) }
+                // 在同一提交内等待回读，只合并这两个键，避免覆盖其他设置的并发写入。
+                val confirmed = desired.filterKeys { it in e.savedKeys }
+                val recovered = runSuspendCatching {
+                    apis.optionApi.getOptionsMap().filterKeys { it in desired }
+                }.getOrNull()?.takeIf { map -> desired.keys.all { map[it]?.trim()?.toLongOrNull() != null } }
+                unconfirmedCheckinKeys = if (recovered == null) e.pendingKeys.toSet() else emptySet()
+                val message = e.describe(::checkinKeyLabel) +
+                    if (recovered == null) "。重新读取额度失败，已保留上次确认的值，请重试" else ""
+                _state.update {
+                    it.copy(
+                        options = it.options + (recovered ?: confirmed),
+                        sheet = it.sheet.failed(message),
+                    )
+                }
             } catch (e: Exception) {
-                revertOption(KEY_CHECKIN_MIN, prevMin)
-                revertOption(KEY_CHECKIN_MAX, prevMax)
                 _state.update { it.copy(sheet = it.sheet.failed(shortenServerMessage(e.message ?: "更新签到额度失败"))) }
             } finally {
                 _state.update {

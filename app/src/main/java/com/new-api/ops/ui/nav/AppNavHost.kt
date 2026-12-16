@@ -204,7 +204,7 @@ class ShellStoreHolder : ViewModel() {
         // 「添加站点」时暂留的旧外壳：一旦进入别的外壳就清掉。
         (owners.keys - composedKeys).forEach { owners.remove(it)?.viewModelStore?.clear() }
         return owners.getOrPut(key) {
-            Shell(SiteSession(siteId = site.id, container = container))
+            Shell(SiteSession(site.id, site.sessionVersion, container))
         }
     }
 
@@ -239,13 +239,25 @@ fun AppShell(container: AppContainer) {
     val currentSite by container.siteStore.currentSite.collectAsStateWithLifecycle()
     val sites by container.siteStore.sites.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val containerContext = androidx.compose.ui.platform.LocalContext.current
     var addingSite by rememberSaveable { mutableStateOf(false) }
     var loginNonce by rememberSaveable { mutableIntStateOf(0) }
     val shellHolder: ShellStoreHolder = viewModel()
 
     LaunchedEffect(container) {
-        container.apiClient.authExpiredEvents.collect {
-            snackbarHostState.showMessage("登录已过期，请重新登录")
+        container.apiClient.authExpiredEvents.collect { id ->
+            val active = container.siteStore.currentSite.value
+            if (active?.id == id && !active.isLoggedIn) {
+                snackbarHostState.showMessage("登录已过期，请重新登录")
+            }
+        }
+    }
+    LaunchedEffect(container.siteStore) {
+        container.siteStore.storageWarning.collect { warning ->
+            if (warning != null) {
+                android.widget.Toast.makeText(containerContext, warning, android.widget.Toast.LENGTH_LONG).show()
+                container.siteStore.clearStorageWarning()
+            }
         }
     }
 

@@ -117,7 +117,7 @@ fun ChannelsScreen(
 
     // Back priority chain: fexp (highest, registered last) > selection > search
     BackHandler(enabled = uiState.isSearching) {
-        viewModel.setSearching(false)
+        viewModel.search.close()
     }
     BackHandler(enabled = uiState.isSelecting) {
         viewModel.clearSelection()
@@ -163,10 +163,10 @@ fun ChannelsScreen(
             isSearching = uiState.isSearching,
             query = uiState.query,
             placeholder = "搜索名称、ID、类型、模型",
-            onOpen = { viewModel.setSearching(true) },
-            onClose = { viewModel.setSearching(false) },
-            onQueryChange = viewModel::updateQuery,
-            onSearch = viewModel::submitSearch,
+            onOpen = viewModel.search::open,
+            onClose = viewModel.search::close,
+            onQueryChange = viewModel.search::change,
+            onSearch = viewModel.search::submit,
         ),
         actions = {
             TopBarIconButton(
@@ -318,7 +318,7 @@ fun ChannelsScreen(
                                         viewModel.startSelection(channelId)
                                     }
                                 },
-                                modifier = animateListItem().staggerIn(listEnter, index),
+                                modifier = Modifier.animateListItem(this).staggerIn(listEnter, index),
                             )
                         }
 

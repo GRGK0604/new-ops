@@ -60,17 +60,6 @@ fun displayAmountToQuotaOrNull(amount: Double, status: SiteStatus? = null): Long
     return raw.roundToLong()
 }
 
-/** 同 [displayAmountToQuotaOrNull]，越界时按原行为饱和；输入已校验为有限数的调用处使用。 */
-fun displayAmountToQuota(amount: Double, status: SiteStatus? = null): Long {
-    val displayType = resolveDisplayType(status)
-    val quota = if (displayType == "TOKENS") {
-        amount
-    } else {
-        (amount / resolveExchangeRate(displayType, status)) * resolvePerUnit(status)
-    }
-    return quota.roundToLong()
-}
-
 /**
  * 模型倍率 1 对应的美元单价（每 1M tokens）。
  * 服务端：`setting/ratio_setting/model_ratio.go` 注释「1 === $0.002 / 1K tokens」，

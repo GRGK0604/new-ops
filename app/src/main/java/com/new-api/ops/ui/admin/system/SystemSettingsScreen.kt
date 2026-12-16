@@ -415,8 +415,9 @@ private fun CheckinQuotaSheet(
     onSave: (Long, Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var minText by remember(initialMin) { mutableStateOf(initialMin.toString()) }
-    var maxText by remember(initialMax) { mutableStateOf(initialMax.toString()) }
+    // 部分保存后的回读只更新比较基准，保留当前弹层里的草稿供重试。
+    var minText by remember { mutableStateOf(initialMin.toString()) }
+    var maxText by remember { mutableStateOf(initialMax.toString()) }
     var error by remember { mutableStateOf<String?>(null) }
     val isSaving = submitState.isSubmitting
     val displayError = error ?: submitState.error

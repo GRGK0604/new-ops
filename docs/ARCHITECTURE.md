@@ -8,7 +8,7 @@ New-API 安卓管理客户端。界面实现位于 `app/src/main/java/com/new-ap
 - 网络：OkHttp + kotlinx.serialization，自己包一层很薄的 `ApiClient`，不用 Retrofit。
 - 导航：navigation-compose + 左侧滑出抽屉导航（`NavigationDrawer.kt`）。
 - 状态：每个页面一个 `ViewModel`，对外暴露 `StateFlow<XxxState>`；界面用 `collectAsStateWithLifecycle()` 读取。
-- 本地存储：站点列表和登录凭证存在 `SharedPreferences`（JSON 序列化），不用 Room；纯 UI 偏好由 `UiPreferences` 管理。
+- 本地存储：`SharedPreferences` 的 `sites_json` 只存站点元数据。每个站点的凭证与用户资料由 Android Keystore 托管的 AES-GCM 密钥单独加密。升级时自动迁移旧记录，解密失败时保留站点并提示重新登录。纯 UI 偏好由 `UiPreferences` 管理。
 - 不引入依赖注入框架：`App`（Application）持有应用级的 `AppContainer`；`AppNavHost.kt` 中的 `ShellStoreHolder` 按 `siteId:sessionVersion` 为每个站点外壳创建独立的 `ViewModelStoreOwner` 和 `SiteSession`，显式传入各页面 `ViewModel` 的 `factory`。
 
 ## 目录
@@ -22,6 +22,7 @@ app/src/main/java/com/new-api/ops/
   data/
     ApiClient.kt         请求、信封解析、错误类型、鉴权头与刷新
     SiteStore.kt         站点列表、当前站点、凭证与 sessionVersion
+    SiteSessionCipher.kt 站点会话加解密与站点地址、登录代次校验
     preferences/         ThemeMode.kt、UiPreferences.kt（沿用原 prefs 与 key）
     model/               接口数据类，一个领域一个文件：Channel.kt、Token.kt、Log.kt、User.kt …
     XxxApi.kt            一个领域一个文件，只放 suspend 函数，例如 ChannelApi.kt

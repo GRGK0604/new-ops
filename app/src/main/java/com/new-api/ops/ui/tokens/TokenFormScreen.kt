@@ -50,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -60,6 +62,7 @@ import com.newapi.ops.SiteSession
 import com.newapi.ops.ui.components.ConfirmDialog
 import com.newapi.ops.ui.components.ErrorState
 import com.newapi.ops.ui.components.MessageEffect
+import com.newapi.ops.ui.components.SavingDialog
 import com.newapi.ops.ui.components.SearchField
 import com.newapi.ops.ui.components.SelectableChip
 import com.newapi.ops.ui.components.StickyBottomActionBar
@@ -106,6 +109,8 @@ fun TokenFormScreen(
 
     val colors = AppTheme.colors
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     val scrolled by remember(scrollState) { derivedStateOf { scrollState.value > 4 } }
@@ -148,7 +153,8 @@ fun TokenFormScreen(
     }
 
     fun attemptBack() {
-        if (uiState.hasUnsavedChanges && !uiState.isSaving) {
+        if (uiState.isSaving) return
+        if (uiState.hasUnsavedChanges) {
             showDiscardConfirm = true
         } else {
             onBack()
@@ -184,6 +190,8 @@ fun TokenFormScreen(
         return
     }
 
+    if (uiState.isSaving) SavingDialog()
+
     val hasBottomBar = !uiState.isLoading && uiState.error == null
     SubPageScaffold(
         title = if (uiState.isEdit) "编辑令牌" else "新建令牌",
@@ -197,7 +205,11 @@ fun TokenFormScreen(
                 StickyBottomActionBar(
                     text = if (uiState.isEdit) "保存" else "创建",
                     loading = uiState.isSaving,
-                    onClick = viewModel::save,
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        viewModel.save()
+                    },
                 )
             }
         } else {
@@ -293,15 +305,8 @@ fun TokenFormScreen(
                         FieldLabel("有效期")
                         val existing = uiState.existingToken
                         val expiryPresets = remember(existing?.expiredTime) {
-                            buildList {
-                                if (existing != null && existing.expiredTime > 0L) {
-                                    add(ExpiryPreset.Keep)
-                                }
-                                add(ExpiryPreset.Never)
-                                add(ExpiryPreset.OneDay)
-                                add(ExpiryPreset.SevenDays)
-                                add(ExpiryPreset.ThirtyDays)
-                                add(ExpiryPreset.Custom)
+                            ExpiryPreset.entries.filter { preset ->
+                                preset != ExpiryPreset.Keep || (existing != null && existing.expiredTime > 0L)
                             }
                         }
                         FlowRow(
@@ -510,7 +515,7 @@ fun TokenFormScreen(
             LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         }
         val initialMillis = remember(uiState.draft.customExpiryDate) {
-            val d = uiState.draft.customExpiryDate ?: LocalDate.now().plusDays(7)
+            val d = uiState.draft.customExpiryDate ?: LocalDate.now().plusDays(ExpiryPreset.SevenDays.days)
             d.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         }
         val pickerState = rememberDatePickerState(

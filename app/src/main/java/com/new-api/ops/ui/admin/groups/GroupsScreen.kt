@@ -63,6 +63,7 @@ fun GroupsScreen(
     val listState = rememberLazyListState()
     val scrolled = listState.rememberIsScrolled()
     val isRoot = currentSite?.user?.isRoot == true
+    val canEdit = isRoot && uiState.hasFullConfig
 
     var editingGroup by remember { mutableStateOf<GroupInfo?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
@@ -71,7 +72,7 @@ fun GroupsScreen(
     MessageEffect(uiState.message, snackbarHostState, viewModel::clearMessage)
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val hasBottomBar = isRoot && !uiState.isLoading && uiState.error == null
+    val hasBottomBar = canEdit && !uiState.isLoading && uiState.error == null
 
     SubPageScaffold(
         title = "分组与倍率",
@@ -105,8 +106,8 @@ fun GroupsScreen(
                 EmptyState(
                     title = "暂无分组",
                     description = if (isRoot) null else "站点暂未配置分组",
-                    actionLabel = if (isRoot) "新建分组" else null,
-                    onAction = if (isRoot) ({ showCreateSheet = true }) else null,
+                    actionLabel = if (canEdit) "新建分组" else null,
+                    onAction = if (canEdit) ({ showCreateSheet = true }) else null,
                 )
             },
         ) {
@@ -120,7 +121,9 @@ fun GroupsScreen(
                 ),
             ) {
                         item(key = "hint", contentType = "hint") {
-                            val hintText = if (isRoot) {
+                            val hintText = if (isRoot && !canEdit) {
+                                "未获取完整分组配置，仅支持查看。请下拉刷新重试。"
+                            } else if (isRoot) {
                                 "分组决定计费倍率和能用哪些渠道。用户创建令牌时只能选「用户可选」的分组。"
                             } else {
                                 "当前账号为普通管理员，仅支持查看分组和筛选对应渠道，修改分组配置需要超级管理员权限。"
@@ -155,14 +158,15 @@ fun GroupsScreen(
                                 trailingPrimary = g.ratio?.let { formatRatio(it) } ?: "—",
                                 leading = { Spacer(Modifier.width(8.dp)) },
                                 onClick = { editingGroup = g },
-                                modifier = animateListItem().staggerIn(listEnter, index),
+                                modifier = Modifier.animateListItem(this).staggerIn(listEnter, index),
                             )
                         }
                     }
         }
     }
 
-    editingGroup?.let { group ->
+    editingGroup?.let { target ->
+        val group = uiState.groups.firstOrNull { it.name == target.name } ?: target
         val chLabel = uiState.channelCountLabel(group.name)
         val userLabel = uiState.userCountLabel(group.name)
         GroupEditorSheet(
@@ -170,7 +174,7 @@ fun GroupsScreen(
             existingNames = uiState.groups.map { it.name }.toSet(),
             channelCountLabel = chLabel,
             userCountLabel = userLabel,
-            readOnly = !isRoot,
+            readOnly = !canEdit || group.ratio == null || group !in uiState.groups,
             submitState = uiState.sheet,
             onClearServerError = viewModel::clearSheetError,
             onViewChannels = {
@@ -190,7 +194,7 @@ fun GroupsScreen(
         )
     }
 
-    if (showCreateSheet && isRoot) {
+    if (showCreateSheet && canEdit) {
         GroupEditorSheet(
             group = null,
             existingNames = uiState.groups.map { it.name }.toSet(),
@@ -208,7 +212,7 @@ fun GroupsScreen(
         )
     }
 
-    groupToDelete?.let { target ->
+    groupToDelete?.takeIf { canEdit && it in uiState.groups }?.let { target ->
         val chLabel = uiState.channelCountLabel(target.name)
         val userLabel = uiState.userCountLabel(target.name)
         val impact = if (chLabel != "0" || userLabel != "0") {

@@ -26,9 +26,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarData
@@ -137,6 +139,26 @@ fun ErrorState(
     )
 }
 
+/** 提交的快照确定后，直到服务器返回前禁止继续改动表单或退出。 */
+@Composable
+fun SavingDialog() {
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+    ) {
+        Surface(shape = RoundedCornerShape(20.dp)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                Text("正在保存…", style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RefreshableContent(
@@ -145,8 +167,8 @@ fun RefreshableContent(
     error: String?,
     isEmpty: Boolean,
     onRefresh: () -> Unit,
-    onRetry: () -> Unit = onRefresh,
     modifier: Modifier = Modifier,
+    onRetry: () -> Unit = onRefresh,
     topContentPadding: Dp = 0.dp,
     skeleton: @Composable (exit: ListEnterAnimation?) -> Unit = { SkeletonList(exit = it) },
     emptyContent: (@Composable () -> Unit)? = null,

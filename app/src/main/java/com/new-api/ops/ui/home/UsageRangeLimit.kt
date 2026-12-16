@@ -7,7 +7,7 @@ package com.newapi.ops.ui.home
  * （「The time range cannot exceed N days」），不会截断。概览页在发请求前按已知上限先拦一次，
  * 服务端仍然拒绝时（上限刚改过、本地状态还没刷新）再把那句英文换成看得懂的说明。管理员走 `/api/data/`，不受这个限制。
  */
-internal class RangeLimitException(val maxDays: Long?) : Exception(UsageRangeLimit.message(maxDays))
+internal class RangeLimitException(maxDays: Long?) : Exception(UsageRangeLimit.message(maxDays))
 
 internal object UsageRangeLimit {
 
