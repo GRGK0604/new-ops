@@ -1,7 +1,7 @@
-# UI 与动效对齐审计报告（Native Android vs Demo A 原型）
+# UI 与动效对齐审计报告（历史记录）
 
-> 审计基准：`/Users/dahetao/Desktop/newapi/design-demos/a-material.html`（配合 `design-demos/shared/data.js`）
-> 审计对象：`/Users/dahetao/Desktop/newapi/app/src/main/java/com/newapi/ops/`
+> 本报告保留当时与 Demo A 原型的对齐结论。原型已移除，下文中的原型文件名、行号和取证路径仅作为历史记录。
+> 审计对象：`app/src/main/java/com/new-api/ops/`
 > 视觉取证：
 > - 原型截图与动效逐帧：Headless Chrome（390×844 @3x）输出于 `/tmp/ui-audit/proto/` 及 `/tmp/ui-audit/frames/proto_*`
 > - App 截图与录屏抽帧：`emulator-5554`（1080×2400, 420dpi）输出于 `/tmp/ui-audit/app/` 及 `/tmp/ui-audit/frames/app_*`

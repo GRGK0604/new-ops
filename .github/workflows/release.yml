@@ -1,0 +1,171 @@
+name: 手动编译发布（arm64）
+run-name: 发布 new-ops ${{ inputs.version }}（arm64）
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本号，例如 0.1.0 或 0.2.0-beta.1（可带 v 前缀）
+        required: true
+        type: string
+        default: "0.1.0"
+      prerelease:
+        description: 发布为预发布版本
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: new-ops-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: 构建并发布 arm64 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 检查版本和标签
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::版本号格式不正确，请使用 0.1.0 或 0.2.0-beta.1。"
+            exit 1
+          fi
+          tag="v$version"
+          existing="$(git ls-remote --tags origin "refs/tags/$tag")"
+          if [[ -n "$existing" ]]; then
+            echo "::error::标签 $tag 已存在，请填写新的版本号。"
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 设置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 设置 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 安装编译所需 SDK
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+
+      - name: 设置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 准备发布签名
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+
+          required = (
+              "ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD",
+              "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD",
+          )
+          missing = [name for name in required if not os.environ.get(name)]
+          if missing:
+              raise SystemExit("Missing repository secrets: " + ", ".join(missing))
+
+          keystore = Path(os.environ["RUNNER_TEMP"]) / "release.keystore"
+          encoded = "".join(os.environ["ANDROID_KEYSTORE_BASE64"].split())
+          keystore.write_bytes(base64.b64decode(encoded, validate=True))
+          values = {
+              "storeFile": str(keystore),
+              "storePassword": os.environ["ANDROID_KEYSTORE_PASSWORD"],
+              "keyAlias": os.environ["ANDROID_KEY_ALIAS"],
+              "keyPassword": os.environ["ANDROID_KEY_PASSWORD"],
+          }
+
+          def escape(value):
+              encoded = value.encode("utf-16-be")
+              return "".join(f"\\u{int.from_bytes(encoded[i:i + 2], 'big'):04x}" for i in range(0, len(encoded), 2))
+
+          Path("keystore.properties").write_text(
+              "".join(f"{key}={escape(value)}\n" for key, value in values.items()),
+              encoding="ascii",
+          )
+          PY
+
+      - name: 检查并编译 arm64 Release
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version }}
+        run: |
+          ./gradlew :app:lintRelease :app:assembleRelease \
+            -PversionName="$VERSION_NAME" \
+            -PversionCode="$GITHUB_RUN_NUMBER" \
+            -PtargetAbi=arm64-v8a \
+            --console=plain
+
+      - name: 验证并整理 APK
+        id: package
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/release/app-release.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          abis="$(unzip -Z -1 "$apk" | awk -F/ '$1 == "lib" && $NF ~ /\.so$/ {print $2}' | sort -u)"
+          if [[ -n "$abis" && "$abis" != "arm64-v8a" ]]; then
+            echo "::error::APK 包含 arm64-v8a 以外的原生库：$abis"
+            exit 1
+          fi
+          apk_file="new-ops-$VERSION_NAME-arm64-v8a.apk"
+          mkdir -p dist
+          cp "$apk" "dist/$apk_file"
+          (cd dist && sha256sum "$apk_file" > "$apk_file.sha256")
+          echo "apk_file=$apk_file" >> "$GITHUB_OUTPUT"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: new-ops-${{ steps.version.outputs.version }}-arm64-v8a
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          APK_FILE: ${{ steps.package.outputs.apk_file }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          args=(release create "$TAG" "dist/$APK_FILE" "dist/$APK_FILE.sha256"
+            --target "$GITHUB_SHA" --title "new-ops $TAG" --generate-notes)
+          if [[ "$PRERELEASE" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
+
+      - name: 清理临时签名文件
+        if: ${{ always() }}
+        run: rm -f keystore.properties "$RUNNER_TEMP/release.keystore"

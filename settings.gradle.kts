@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "NewApiOps"
+rootProject.name = "NEW-OPS"
 include(":app")

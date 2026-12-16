@@ -1,6 +1,4 @@
-简体中文 | [English](README.en.md)
-
-# New-API Ops
+# NEW-OPS
 
 [New-API](https://github.com/QuantumNous/new-api) 的安卓客户端，可以在手机上查看用量和日志，管理渠道、令牌与站点设置
 
@@ -29,15 +27,15 @@
 
 ### 下载 APK
 
-在 [Releases](https://github.com/dahetaoa/newapi-ops/releases) 页面下载最新的 APK 安装即可，要求 Android 8.0 或更高版本
+在 [Releases](https://github.com/GRGK0604/new-ops/releases) 页面下载最新的 APK 安装即可，要求 Android 8.0 或更高版本
 
 ### 从源码构建
 
 需要 JDK 17 和 Android SDK（compileSdk 36）
 
 ```bash
-git clone https://github.com/dahetaoa/newapi-ops.git
-cd newapi-ops
+git clone https://github.com/GRGK0604/new-ops.git
+cd new-ops
 ./gradlew assembleDebug
 ```
 
@@ -52,6 +50,35 @@ keyAlias=你的别名
 keyPassword=你的密码
 ```
 
+### GitHub Actions 手动编译发布
+
+工作流：[手动编译发布（arm64）](.github/workflows/release.yml)。仅手动触发，生成签名的 `arm64-v8a` release APK 和 SHA-256 校验文件，并发布到 GitHub Releases。
+
+先在仓库 **Settings → Secrets and variables → Actions** 中添加以下 Secrets：
+
+| Secret | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 发布签名 keystore 文件的 Base64 内容 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 签名密钥密码 |
+
+已有发布签名时请沿用原 keystore，后续更新需保持同一签名。首次发布可用 JDK 的 `keytool` 创建：
+
+```bash
+keytool -genkeypair -keystore release.keystore -alias new-ops -keyalg RSA -keysize 2048 -validity 10000
+```
+
+将 keystore 转为 Base64，复制输出到 `ANDROID_KEYSTORE_BASE64`：
+
+```bash
+python -c "import base64,pathlib; print(base64.b64encode(pathlib.Path('release.keystore').read_bytes()).decode())"
+```
+
+将工作流提交到默认分支后，进入 **Actions → 手动编译发布（arm64）→ Run workflow**，选择构建分支并填写新版本号，例如 `0.1.0` 或 `0.2.0-beta.1`；可勾选预发布。
+
+工作流会先运行 Lint，再构建 APK、验证签名和原生库 ABI。APK 命名为 `new-ops-<版本号>-arm64-v8a.apk`，同时上传 Actions 构建产物和 `v<版本号>` Release；已有标签会拒绝覆盖。`versionCode` 使用该工作流的运行序号递增。未配置签名 Secrets 时直接报错，不会发布临时调试签名的安装包。
+
 ## 使用方式
 
 - 打开 App 后填入站点地址，例如 `https://api.example.com`，再用 New-API 的账号和密码登录；账号开启了两步验证的，会提示输入验证码
@@ -62,7 +89,7 @@ keyPassword=你的密码
 ## 目录结构
 
 ```
-app/src/main/java/com/newapi/ops/
+app/src/main/java/com/new-api/ops/
 ├── data/        网络请求、站点与登录状态的存储、偏好设置
 ├── ui/          各页面和共用组件，按功能分目录
 │   ├── home/    概览
@@ -72,9 +99,7 @@ app/src/main/java/com/newapi/ops/
 │   ├── admin/   用户、兑换码、分组、模型定价、系统设置
 │   └── me/      我的、账号安全、站点切换
 └── util/        格式化与换算
-app/src/test/    单元测试
 docs/            架构说明、接口约定和截图
-design-demos/    界面原型
 ```
 
 ## 许可证

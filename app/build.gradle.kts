@@ -22,8 +22,14 @@ android {
         applicationId = "com.newapi.ops"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("versionCode").orElse("1").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("0.1.0").get()
+
+        providers.gradleProperty("targetAbi").orNull?.let { targetAbi ->
+            ndk {
+                abiFilters += targetAbi
+            }
+        }
     }
 
     signingConfigs {
@@ -76,7 +82,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
     debugImplementation(libs.androidx.ui.tooling)
@@ -85,7 +90,4 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.haze)
-
-    // 只测纯逻辑（分页会话、选择协调、代次判断等），不写 UI 测试和网络 mock。
-    testImplementation(libs.junit)
 }
