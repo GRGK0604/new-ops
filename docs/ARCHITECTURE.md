@@ -1,6 +1,6 @@
 # 架构与代码规范
 
-New-API 安卓管理客户端。界面实现位于 `app/src/main/java/com/new-api/ops/ui/`，接口约定见 `docs/api.md`。
+New-API 安卓管理客户端。界面实现位于 `app/java/com/new-api/ops/ui/`，接口约定见 `docs/api.md`。
 
 ## 技术栈
 
@@ -14,7 +14,7 @@ New-API 安卓管理客户端。界面实现位于 `app/src/main/java/com/new-ap
 ## 目录
 
 ```
-app/src/main/java/com/new-api/ops/
+app/java/com/new-api/ops/
   App.kt                 Application + AppContainer（仅应用级依赖：HTTP、SiteStore、UiPreferences、公开状态缓存）
   SiteSession.kt         站点级会话：SiteApis、跨页一次性请求、revision 与角标刷新通知
   SessionBadges.kt       会话角标统计：监听资源版本、合并刷新、分页去重计数
