@@ -216,30 +216,14 @@ object LogSectionPresenter {
             entry.quota > 0L || entry.isConsume -> formatLogQuota(entry.quota, siteStatus)
             else -> entry.typeLabel
         }
-        val promptTokensText: String
-        val completionTokensText: String
-        val cacheTokensText: String
-        val subtitleText: String
-        if (entry.isError) {
-            promptTokensText = ""
-            completionTokensText = ""
-            cacheTokensText = ""
-            subtitleText = entry.content.ifBlank { "请求失败" }
-        } else if (entry.isConsume) {
-            promptTokensText = formatCompactTokens(entry.promptTokens)
-            completionTokensText = formatCompactTokens(entry.completionTokens)
-            cacheTokensText = if (cacheTokens > 0L) formatCompactTokens(cacheTokens) else ""
-            subtitleText = ""
-        } else if (manage != null) {
-            promptTokensText = ""
-            completionTokensText = ""
-            cacheTokensText = ""
-            subtitleText = manage.subtitle
-        } else {
-            promptTokensText = ""
-            completionTokensText = ""
-            cacheTokensText = ""
-            subtitleText = listOfNotNull(
+        val promptTokensText = if (entry.isConsume) formatCompactTokens(entry.promptTokens) else ""
+        val completionTokensText = if (entry.isConsume) formatCompactTokens(entry.completionTokens) else ""
+        val cacheTokensText = if (entry.isConsume && cacheTokens > 0L) formatCompactTokens(cacheTokens) else ""
+        val subtitleText = when {
+            entry.isError -> entry.content.ifBlank { "请求失败" }
+            entry.isConsume -> ""
+            manage != null -> manage.subtitle
+            else -> listOfNotNull(
                 entry.content.takeIf { it.isNotBlank() },
                 entry.tokenName.takeIf { it.isNotBlank() },
                 if (isAdmin && entry.username.isNotBlank()) "@${entry.username}" else null,
@@ -252,10 +236,7 @@ object LogSectionPresenter {
                 append(LogDetailFormat.channelSpoken(entry, isAdmin))
             }
             when {
-                entry.isError -> {
-                    append("，失败，")
-                    append(subtitleText)
-                }
+                entry.isError -> append("，失败，").append(subtitleText)
                 entry.isConsume -> {
                     append("，消耗 ")
                     append(primaryValueText)

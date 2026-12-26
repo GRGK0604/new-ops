@@ -35,7 +35,7 @@ class LogApi(
                     filter.username?.trim()?.takeIf { it.isNotEmpty() }?.let { put("username", it) }
                 }
             },
-        ) ?: LogPage(page = page, pageSize = pageSize)
+        ) ?: LogPage()
     }
 
     /**
@@ -82,7 +82,7 @@ class LogApi(
                     filter.username?.trim()?.takeIf { it.isNotEmpty() }?.let { put("username", it) }
                 }
             },
-        ) ?: AuditPage(page = page, pageSize = pageSize)
+        ) ?: AuditPage()
     }
 
     suspend fun getStat(

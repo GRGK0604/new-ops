@@ -79,8 +79,6 @@ data class AdminUser(
 
 @Serializable
 data class AdminUserPage(
-    val page: Int = 1,
-    @SerialName("page_size") val pageSize: Int = 20,
     val total: Long = 0L,
     val items: List<AdminUser>? = null,
 ) {
@@ -126,30 +124,18 @@ data class TopupRequest(
 )
 
 @Serializable
-data class CheckinRecord(
-    @SerialName("checkin_date") val checkinDate: String = "",
-    @SerialName("quota_awarded") val quotaAwarded: Long = 0L,
-)
-
-@Serializable
 data class CheckinStats(
-    @SerialName("total_quota") val totalQuota: Long = 0L,
     @SerialName("checked_in_today") val checkedInToday: Boolean = false,
-    val records: List<CheckinRecord>? = null,
 )
 
 @Serializable
 data class CheckinStatus(
-    val enabled: Boolean = false,
-    @SerialName("min_quota") val minQuota: Long = 0L,
-    @SerialName("max_quota") val maxQuota: Long = 0L,
     val stats: CheckinStats? = null,
 )
 
 @Serializable
 data class CheckinResult(
     @SerialName("quota_awarded") val quotaAwarded: Long = 0L,
-    @SerialName("checkin_date") val checkinDate: String = "",
 )
 
 @Serializable
@@ -171,7 +157,6 @@ data class RevokeOthersResult(
 
 @Serializable
 data class SecurityVerifyMethods(
-    val scope: String = "",
     val methods: List<VerificationMethod> = emptyList(),
     @SerialName("password_encryption_enabled") val passwordEncryptionEnabled: Boolean = false,
 )
@@ -190,7 +175,4 @@ data class SecurityVerifyRequest(
 @Serializable
 data class SecurityProof(
     @SerialName("proof_token") val proofToken: String = "",
-    @SerialName("expires_at") val expiresAt: Long = 0L,
-    val method: String = "",
-    val scope: String = "",
 )

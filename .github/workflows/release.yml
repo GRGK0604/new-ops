@@ -160,7 +160,7 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           args=(release create "$TAG" "dist/$APK_FILE" "dist/$APK_FILE.sha256"
-            --target "$GITHUB_SHA" --title "new-ops $TAG" --generate-notes)
+            --target "$GITHUB_SHA" --title "$TAG" --generate-notes)
           if [[ "$PRERELEASE" == "true" ]]; then
             args+=(--prerelease)
           fi

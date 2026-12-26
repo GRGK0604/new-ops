@@ -85,8 +85,6 @@ data class LogOther(
 
 @Serializable
 data class LogPage(
-    val page: Int = 1,
-    @SerialName("page_size") val pageSize: Int = 20,
     val total: Long = 0L,
     val items: List<LogEntry> = emptyList(),
 )

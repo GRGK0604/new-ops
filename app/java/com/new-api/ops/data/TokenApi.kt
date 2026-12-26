@@ -26,7 +26,7 @@ class TokenApi(private val client: ApiClient) {
             "p" to page.toString(),
             "page_size" to pageSize.toString(),
         ),
-    ) ?: TokenPage(page = page, pageSize = pageSize)
+    ) ?: TokenPage()
 
     suspend fun search(
         keyword: String = "",
@@ -41,7 +41,7 @@ class TokenApi(private val client: ApiClient) {
             "p" to page.toString(),
             "page_size" to pageSize.toString(),
         ),
-    ) ?: TokenPage(page = page, pageSize = pageSize)
+    ) ?: TokenPage()
 
     suspend fun getById(id: Long): Token = client.get("/api/token/$id")
 
@@ -115,11 +115,8 @@ class TokenApi(private val client: ApiClient) {
         )
     }
 
-    suspend fun getUserModels(group: String? = null): List<String> =
-        client.get<List<String>?>(
-            path = "/api/user/models",
-            query = mapOf("group" to group?.takeIf { it.isNotBlank() }),
-        ).orEmpty().distinct().sorted()
+    suspend fun getUserModels(): List<String> =
+        client.get<List<String>?>("/api/user/models").orEmpty().distinct().sorted()
 
     suspend fun getAutoGroups(): TokenAutoGroupsResponse =
         client.get<TokenAutoGroupsResponse?>("/api/token/auto-groups") ?: TokenAutoGroupsResponse()

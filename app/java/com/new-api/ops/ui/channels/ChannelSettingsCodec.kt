@@ -5,8 +5,6 @@ import com.newapi.ops.data.model.ChannelCreatePayload
 import com.newapi.ops.data.model.ChannelCreateRequest
 import com.newapi.ops.data.model.ChannelUpdateRequest
 import com.newapi.ops.data.model.FetchModelsRequest
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -23,9 +21,7 @@ sealed interface RawJsonSource {
         val entries: Map<String, JsonElement>,
     ) : RawJsonSource
 
-    data class Malformed(
-        val raw: String,
-    ) : RawJsonSource
+    data object Malformed : RawJsonSource
 
     companion object {
         val Empty: ValidObject = ValidObject(raw = null, entries = emptyMap())
@@ -53,36 +49,28 @@ fun parseRawJsonSource(raw: String?): RawJsonSource {
         return RawJsonSource.ValidObject(raw = raw, entries = emptyMap())
     }
     val obj = parseStrictJsonObject(raw)
-        ?: return RawJsonSource.Malformed(raw = raw)
+        ?: return RawJsonSource.Malformed
     return RawJsonSource.ValidObject(raw = raw, entries = obj)
 }
 
 fun decodeChannelExtended(channel: Channel): DecodedChannelExtended {
     val parsedSetting = parseRawJsonSource(channel.setting)
     val decodedSetting = when (parsedSetting) {
-        is RawJsonSource.Malformed -> null
+        RawJsonSource.Malformed -> null
         is RawJsonSource.ValidObject -> SettingSpecs.decodeOrNull(parsedSetting.entries, ChannelSettingValues())
     }
-    val settingSource: RawJsonSource = if (decodedSetting != null) {
-        parsedSetting
-    } else {
-        RawJsonSource.Malformed(raw = channel.setting.orEmpty())
-    }
+    val settingSource = if (decodedSetting != null) parsedSetting else RawJsonSource.Malformed
 
     val parsedSettings = parseRawJsonSource(channel.settings)
     val decodedSettings = when (parsedSettings) {
-        is RawJsonSource.Malformed -> null
+        RawJsonSource.Malformed -> null
         is RawJsonSource.ValidObject -> OtherSettingsSpecs.decodeOrNull(parsedSettings.entries, ChannelOtherSettingsValues())
     }
-    val settingsSource: RawJsonSource = if (decodedSettings != null) {
-        parsedSettings
-    } else {
-        RawJsonSource.Malformed(raw = channel.settings)
-    }
+    val settingsSource = if (decodedSettings != null) parsedSettings else RawJsonSource.Malformed
 
     val preservation = RawJsonPreservation(
-        settingMalformed = settingSource is RawJsonSource.Malformed,
-        settingsMalformed = settingsSource is RawJsonSource.Malformed,
+        settingMalformed = settingSource == RawJsonSource.Malformed,
+        settingsMalformed = settingsSource == RawJsonSource.Malformed,
     ).forChannelType(channel.type)
 
     val rawExtended = ChannelExtendedConfig(
@@ -124,8 +112,7 @@ private fun <S> encodeJsonBucket(
     onEmpty: (RawJsonSource.ValidObject) -> String?,
 ): String? {
     // 锁定桶（非法 JSON 或受管键值类型不符）：编辑保存时省略该字段，让服务端校验通过并保留库中原值。
-    if (source is RawJsonSource.Malformed) return null
-    val valid = source as RawJsonSource.ValidObject
+    val valid = source as? RawJsonSource.ValidObject ?: return null
     if (isEdit) {
         val originalValues = schema.decodeOrNull(valid.entries, defaultValues)
             ?: return null

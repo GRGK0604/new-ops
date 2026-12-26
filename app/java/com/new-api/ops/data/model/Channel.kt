@@ -22,10 +22,8 @@ data class Channel(
     val type: Int = 1,
     val status: Int = 1,
     val name: String = "",
-    val key: String = "",
     val weight: Int? = 0,
     val priority: Long? = 0L,
-    @SerialName("created_time") val createdTime: Long = 0L,
     @SerialName("test_time") val testTime: Long = 0L,
     @SerialName("response_time") val responseTime: Int = 0,
     @SerialName("base_url") val baseUrl: String? = null,
@@ -176,8 +174,6 @@ data class Channel(
 data class ChannelPage(
     val items: List<Channel> = emptyList(),
     val total: Long = 0L,
-    val page: Int = 1,
-    @SerialName("page_size") val pageSize: Int = 20,
     @SerialName("type_counts") val typeCounts: Map<String, Int> = emptyMap(),
 )
 
@@ -276,7 +272,6 @@ data class ChannelCopyResult(
 @Serializable
 data class ChannelTestResult(
     val time: Double = 0.0,
-    val message: String = "",
 ) {
     val latencyMs: Int
         get() = (time * 1000.0).toInt().coerceAtLeast(1)

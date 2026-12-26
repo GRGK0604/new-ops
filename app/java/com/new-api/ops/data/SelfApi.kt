@@ -25,13 +25,8 @@ class SelfApi(
             body = TopupRequest(key = key.trim()),
         )
 
-    suspend fun getCheckin(month: String? = null): CheckinStatus =
-        client.get(
-            path = "/api/user/checkin",
-            query = buildMap {
-                if (!month.isNullOrBlank()) put("month", month)
-            },
-        )
+    suspend fun getCheckin(): CheckinStatus =
+        client.get(path = "/api/user/checkin")
 
     suspend fun doCheckin(): CheckinResult =
         client.post(path = "/api/user/checkin")

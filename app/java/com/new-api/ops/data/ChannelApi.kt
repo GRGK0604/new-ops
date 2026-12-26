@@ -31,7 +31,8 @@ class ChannelApi(private val client: ApiClient) {
     ) ?: ChannelPage()
 
     suspend fun search(
-        keyword: String,
+        keyword: String? = null,
+        model: String? = null,
         page: Int = 1,
         pageSize: Int = 20,
         status: String? = null,
@@ -42,7 +43,10 @@ class ChannelApi(private val client: ApiClient) {
     ): ChannelPage = client.get<ChannelPage?>(
         path = "/api/channel/search",
         query = buildFilterQuery(page, pageSize, status, type, group, sortBy, sortOrder) +
-            ("keyword" to keyword),
+            buildMap {
+                keyword?.trim()?.takeIf { it.isNotEmpty() }?.let { put("keyword", it) }
+                model?.trim()?.takeIf { it.isNotEmpty() }?.let { put("model", it) }
+            },
     ) ?: ChannelPage()
 
     suspend fun getById(id: Long): Channel =

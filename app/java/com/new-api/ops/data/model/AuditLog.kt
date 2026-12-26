@@ -38,8 +38,6 @@ data class AuditLogEntry(
 
 @Serializable
 data class AuditPage(
-    val page: Int = 1,
-    @SerialName("page_size") val pageSize: Int = 20,
     val total: Long = 0L,
     val items: List<AuditLogEntry> = emptyList(),
 )

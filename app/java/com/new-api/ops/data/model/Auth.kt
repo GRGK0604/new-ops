@@ -71,7 +71,6 @@ data class VerificationMethod(
 data class LoginResult(
     @SerialName("require_verification") val requireVerification: Boolean = false,
     @SerialName("flow_token") val flowToken: String? = null,
-    @SerialName("expires_at") val expiresAt: Long = 0L,
     val methods: List<VerificationMethod> = emptyList(),
     @SerialName("access_token") val accessToken: String = "",
     @SerialName("access_expires_at") val accessExpiresAt: Long = 0L,

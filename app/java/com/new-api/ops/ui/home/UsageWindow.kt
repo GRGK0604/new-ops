@@ -31,7 +31,6 @@ enum class BucketUnit(val caption: String) {
  * @property bucketStarts 每根柱子的起点（升序，第一根等于 [startSec]）。
  */
 data class UsageWindow(
-    val range: TimeRange,
     val startSec: Long,
     val endSec: Long,
     val unit: BucketUnit,
@@ -71,31 +70,31 @@ object UsageWindowResolver {
             TimeRange.OneDay -> {
                 // 24 根小时柱：当前（进行中的）小时 + 之前 23 个整点小时。
                 val start = floorHour(nowSec) - 23 * HourSec
-                build(range, start, nowSec, unit = BucketUnit.Hour, zone = zone)
+                build(start, nowSec, unit = BucketUnit.Hour, zone = zone)
             }
             TimeRange.SevenDays -> {
                 val start = today.minusDays(6).atStartOfDay(zone).toEpochSecond()
-                build(range, start, nowSec, unit = BucketUnit.Day, zone = zone)
+                build(start, nowSec, unit = BucketUnit.Day, zone = zone)
             }
             TimeRange.ThirtyDays -> {
                 val start = today.minusDays(29).atStartOfDay(zone).toEpochSecond()
-                build(range, start, nowSec, unit = BucketUnit.Day, zone = zone)
+                build(start, nowSec, unit = BucketUnit.Day, zone = zone)
             }
             TimeRange.NinetyDays -> {
                 // 今天往前 89 天的零点起，30 根「每 3 天」柱，最后一根是含今天在内的 3 天。
                 val start = today.minusDays(89).atStartOfDay(zone).toEpochSecond()
-                build(range, start, nowSec, unit = BucketUnit.ThreeDays, zone = zone)
+                build(start, nowSec, unit = BucketUnit.ThreeDays, zone = zone)
             }
             TimeRange.Custom -> {
                 val (from, to) = if (customFromSec != null && customToSec != null) {
                     snapCustom(customFromSec, customToSec)
                 } else {
                     // 没有自定义值时按默认「1 天」处理（正常流程不会出现）。
-                    return resolve(TimeRange.OneDay, null, null, nowSec, zone).copy(range = TimeRange.Custom)
+                    return resolve(TimeRange.OneDay, null, null, nowSec, zone)
                 }
                 val endsNow = to >= nowSec
                 val end = if (endsNow) maxOf(nowSec, from) else to
-                build(range, from, end, unit = pickUnit(from, end, zone), zone = zone)
+                build(from, end, unit = pickUnit(from, end, zone), zone = zone)
             }
         }
     }
@@ -134,14 +133,12 @@ object UsageWindowResolver {
     }
 
     private fun build(
-        range: TimeRange,
         start: Long,
         end: Long,
         unit: BucketUnit,
         zone: ZoneId,
     ): UsageWindow =
         UsageWindow(
-            range = range,
             startSec = start,
             endSec = end,
             unit = unit,

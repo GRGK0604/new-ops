@@ -295,35 +295,55 @@ internal class ChannelPages(
         if (q.keyword.isNotEmpty()) {
             val idMatch = ID_QUERY_REGEX.matchEntire(q.keyword)
             if (idMatch != null) {
-                if (page > 1) return ChannelPage(page = page, pageSize = pageSize)
+                if (page > 1) return ChannelPage()
                 val targetId = idMatch.groupValues[1].toLongOrNull() ?: return ChannelPage()
                 // 只有服务端明确的「不存在」才当作零结果；超时、鉴权、解析错误照常报错，保留重试入口。
                 val ch = try {
                     apis.channelApi.getById(targetId)
                 } catch (e: ApiException) {
-                    if (ChannelsViewModel.isNotFoundError(e)) return ChannelPage(page = 1, pageSize = pageSize) else throw e
+                    if (ChannelsViewModel.isNotFoundError(e)) return ChannelPage() else throw e
                 }
                 val matchesType = q.type == null || ch.type == q.type
                 val matchesGroup = q.group == null || q.group in ch.groupList
                 val matchesStatus = filterClientStatus(listOf(ch), q.status).isNotEmpty()
                 return if (matchesType && matchesGroup && matchesStatus) {
-                    ChannelPage(items = listOf(ch), total = 1L, page = 1, pageSize = pageSize)
+                    ChannelPage(items = listOf(ch), total = 1L)
                 } else {
-                    ChannelPage(page = 1, pageSize = pageSize)
+                    ChannelPage()
                 }
             }
-            return apis.channelApi.search(
-                keyword = q.keyword,
-                page = page,
-                pageSize = pageSize,
-                status = q.status.serverParam,
-                type = q.type,
-                group = q.group,
-                sortBy = q.sort.sortBy,
-                sortOrder = q.sort.sortOrder,
-            )
+            return searchPage(page, q, pageSize)
         }
         return apis.channelApi.list(
+            page = page,
+            pageSize = pageSize,
+            status = q.status.serverParam,
+            type = q.type,
+            group = q.group,
+            sortBy = q.sort.sortBy,
+            sortOrder = q.sort.sortOrder,
+        )
+    }
+
+    /**
+     * The API has separate keyword and model filters, while the app exposes one search field.
+     * Keeping keyword first preserves existing name, URL and key searches; model is the fallback
+     * for a query with no keyword match, so the two server filters are never combined as an AND.
+     */
+    private suspend fun searchPage(page: Int, q: ChannelQuery, pageSize: Int): ChannelPage {
+        val keywordPage = apis.channelApi.search(
+            keyword = q.keyword,
+            page = page,
+            pageSize = pageSize,
+            status = q.status.serverParam,
+            type = q.type,
+            group = q.group,
+            sortBy = q.sort.sortBy,
+            sortOrder = q.sort.sortOrder,
+        )
+        if (keywordPage.total > 0L || keywordPage.items.isNotEmpty()) return keywordPage
+        return apis.channelApi.search(
+            model = q.keyword,
             page = page,
             pageSize = pageSize,
             status = q.status.serverParam,

@@ -3,7 +3,6 @@ package com.newapi.ops.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.newapi.ops.data.model.Site
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.security.KeyStore
 import java.util.Base64

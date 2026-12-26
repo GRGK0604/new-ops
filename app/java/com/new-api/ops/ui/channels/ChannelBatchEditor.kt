@@ -42,8 +42,7 @@ data class BulkGroupUndoResult(
 ) {
     fun formatSummary(): String = buildString {
         when {
-            failed.isEmpty() && skipped.isEmpty() -> append("已撤销 $restored 个渠道的分组修改")
-            restored > 0 -> append("已撤销 $restored 个渠道的分组修改")
+            restored > 0 || (failed.isEmpty() && skipped.isEmpty()) -> append("已撤销 $restored 个渠道的分组修改")
             failed.isNotEmpty() -> append("撤销分组修改失败")
             else -> append("未撤销")
         }

@@ -6,7 +6,6 @@ import com.newapi.ops.ui.common.UiAction
 import com.newapi.ops.ui.common.UiMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.serialization.encodeToString
 
 /** 提示按钮对应的动作（纯数据）。 */
 private sealed interface ChannelFormAction : UiAction {
@@ -25,11 +24,9 @@ internal class ChannelModelEditor(private val state: MutableStateFlow<ChannelFor
     }
 
     fun setModelInput(v: String) {
+        editFormState { it.copy(modelInput = v) }
         if (v.contains(',') || v.contains('，')) {
-            editFormState { it.copy(modelInput = v) }
             addModelsFromInput()
-        } else {
-            editFormState { it.copy(modelInput = v) }
         }
     }
 
@@ -37,15 +34,18 @@ internal class ChannelModelEditor(private val state: MutableStateFlow<ChannelFor
 
     fun addModelsFromInput() {
         editFormState { st ->
-            val parsed = st.modelInput.split(Regex("[\\s,，]+")).map { it.trim() }.filter { it.isNotEmpty() }
+            val parsed = st.modelInput.split(Regex("[\\s,，]+"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
             if (parsed.isEmpty()) return@editFormState st
             val existing = st.models.toSet()
-            val added = parsed.distinct().filter { it !in existing }
+            val added = parsed.filter { it !in existing }
             st.copy(
                 models = st.models + added,
                 modelInput = "",
                 errors = st.errors.without(ChannelFormField.Models),
-                message = if (added.size < parsed.distinct().size) {
+                message = if (added.size < parsed.size) {
                     UiMessage(
                         text = if (added.isNotEmpty()) "新增 ${added.size} 个模型，其余已在列表中" else "该模型已在列表中",
                     )

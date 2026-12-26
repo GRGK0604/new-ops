@@ -6,7 +6,6 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class Redemption(
     val id: Long = 0L,
-    @SerialName("user_id") val userId: Long = 0L,
     val key: String = "",
     val status: Int = 1,
     val name: String = "",
@@ -36,8 +35,6 @@ data class Redemption(
 
 @Serializable
 data class RedemptionPage(
-    val page: Int = 1,
-    @SerialName("page_size") val pageSize: Int = 20,
     val total: Long = 0L,
     val items: List<Redemption>? = null,
 ) {

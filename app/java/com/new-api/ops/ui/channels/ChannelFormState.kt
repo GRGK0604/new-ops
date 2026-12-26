@@ -9,7 +9,6 @@ import com.newapi.ops.util.shortenServerMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.serialization.encodeToString
 
 enum class MappingEditMode(val label: String) {
     Visual("可视化"),
