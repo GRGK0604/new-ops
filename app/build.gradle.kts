@@ -14,9 +14,13 @@ val keystoreProps = Properties().apply {
     }
 }
 
+kotlin.sourceSets.getByName("main").kotlin.setSrcDirs(listOf("java"))
+
 android {
     namespace = "com.newapi.ops"
     compileSdk = 36
+
+    sourceSets.getByName("main").setRoot(".")
 
     defaultConfig {
         applicationId = "com.newapi.ops"

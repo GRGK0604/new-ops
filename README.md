@@ -89,7 +89,7 @@ python -c "import base64,pathlib; print(base64.b64encode(pathlib.Path('release.k
 ## 目录结构
 
 ```
-app/src/main/java/com/new-api/ops/
+app/java/com/new-api/ops/
 ├── data/        网络请求、站点与登录状态的存储、偏好设置
 ├── ui/          各页面和共用组件，按功能分目录
 │   ├── home/    概览

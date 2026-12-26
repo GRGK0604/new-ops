@@ -1,6 +1,6 @@
 # 架构与代码规范
 
-New-API 安卓管理客户端。界面实现位于 `app/src/main/java/com/new-api/ops/ui/`，接口约定见 `docs/api.md`。
+New-API 安卓管理客户端。界面实现位于 `app/java/com/new-api/ops/ui/`，接口约定见 `docs/api.md`。
 
 ## 技术栈
 
@@ -8,33 +8,36 @@ New-API 安卓管理客户端。界面实现位于 `app/src/main/java/com/new-ap
 - 网络：OkHttp + kotlinx.serialization，自己包一层很薄的 `ApiClient`，不用 Retrofit。
 - 导航：navigation-compose + 左侧滑出抽屉导航（`NavigationDrawer.kt`）。
 - 状态：每个页面一个 `ViewModel`，对外暴露 `StateFlow<XxxState>`；界面用 `collectAsStateWithLifecycle()` 读取。
-- 本地存储：站点列表和登录凭证存在 `SharedPreferences`（JSON 序列化），不用 Room；纯 UI 偏好由 `UiPreferences` 管理。
+- 本地存储：`SharedPreferences` 的 `sites_json` 只存站点元数据。每个站点的凭证与用户资料由 Android Keystore 托管的 AES-GCM 密钥单独加密。升级时自动迁移旧记录，解密失败时保留站点并提示重新登录。主题、渠道排序等纯 UI 偏好由 `UiPreferences` 管理。
 - 不引入依赖注入框架：`App`（Application）持有应用级的 `AppContainer`；`AppNavHost.kt` 中的 `ShellStoreHolder` 按 `siteId:sessionVersion` 为每个站点外壳创建独立的 `ViewModelStoreOwner` 和 `SiteSession`，显式传入各页面 `ViewModel` 的 `factory`。
 
 ## 目录
 
 ```
-app/src/main/java/com/new-api/ops/
+app/java/com/new-api/ops/
   App.kt                 Application + AppContainer（仅应用级依赖：HTTP、SiteStore、UiPreferences、公开状态缓存）
   SiteSession.kt         站点级会话：SiteApis、跨页一次性请求、revision 与角标刷新通知
   SessionBadges.kt       会话角标统计：监听资源版本、合并刷新、分页去重计数
   MainActivity.kt
   data/
-    ApiClient.kt         请求、信封解析、错误类型、鉴权头与刷新
+    ApiClient.kt         请求构造、鉴权头与会话刷新
+    ApiResponse.kt       响应读取、信封解析、错误类型与路由缺失判定
     SiteStore.kt         站点列表、当前站点、凭证与 sessionVersion
-    preferences/         ThemeMode.kt、UiPreferences.kt（沿用原 prefs 与 key）
+    SiteSessionCipher.kt 站点会话加解密与站点地址、登录代次校验
+    preferences/         ThemeMode.kt、ThemeColor.kt、UiPreferences.kt
     model/               接口数据类，一个领域一个文件：Channel.kt、Token.kt、Log.kt、User.kt …
     XxxApi.kt            一个领域一个文件，只放 suspend 函数，例如 ChannelApi.kt
   ui/
     theme/               Color.kt、Type.kt、UiTextStyles.kt、Motion.kt、Theme.kt
     common/              PagingState.kt、UiMessage.kt、StatusLevel.kt、SheetSubmitState.kt、SecurityVerification.kt、TimeRange.kt（日志 / 概览共用的时间范围预设）
     state/               纯逻辑状态原语：paging/PageSession.kt、Selection.kt、ReadGeneration.kt
-    components/          跨页面复用的 UI 组件（GlassSurface、FloatingTopBar、FloatingFilters、SubPageScaffold、Buttons、TimeRangeStrip、DateRangePickerSheet …）
+    components/          跨页面复用的 UI 组件（GlassSurface、FloatingTopBar、FloatingFilters、SubPageScaffold、Buttons、ExpandableFilterStrip、TimeRangeStrip、DateRangePickerSheet、FieldReveal …）
     nav/                 路由、侧滑抽屉导航、外壳、ShellStoreHolder 与 DrawerBadgesViewModel
     home/                概览页、图表、公告弹层、时间窗解析（UsageWindow）及聚合纯函数
-    channels/            渠道列表、详情、表单、模型映射编辑及统一投影提交/测速/批量编辑协调器
+    channels/            渠道列表、详情、表单、模型映射编辑及统一投影提交/测速/批量编辑协调器；表单的扩展选项由 ChannelSettingSpecs.kt 的声明式字段规格表驱动，ChannelSettingsCodec.kt 负责 `setting` / `settings` 编解码与请求构造
     tokens/              令牌列表、详情、表单、创建结果页
     logs/                日志列表、详情、查询解析/分段投影与 AuditLogLoader 实际范围协调
+    settings/            应用设置、主题选择、站点管理、偏好与关于页
     me/                  个人页、站点切换、弹层及 me/security/（账号安全）
     admin/               管理员页：codes/、groups/、pricing/、system/、users/
     login/               连接站点、账号密码与两步验证
@@ -47,13 +50,30 @@ app/src/main/java/com/new-api/ops/
 
 除「每个页面一个 ViewModel」外，所有跨协程、跨页面和动画状态都必须满足以下五条可检查的不变量：
 
-1. **一个状态只有一个写入方**：避免多源互相踩踏（例如顶栏展开/收起模式只由 `TopBarGestureState` 响应纵向拖动写入；抽屉角标只由外壳中的 `DrawerBadgesViewModel` 统计，监听渠道/令牌 revision、手动刷新与前台恢复，随外壳的 `ViewModelStore` 销毁取消；弹层提交中/错误/关闭信号统一收归 ViewModel 的 `SheetSubmitState`）。
+1. **一个状态只有一个写入方**：避免多源互相踩踏（例如顶栏展开/收起模式只由 `TopBarGestureState` 响应纵向拖动写入；抽屉角标只由外壳中的 `DrawerBadgesViewModel` 统计，监听渠道/令牌 revision、手动刷新与前台恢复，随外壳的 `ViewModelStore` 销毁取消；弹层草稿、提交状态与错误由对应的 ViewModel 管理）。
 2. **会话结果必须匹配登录代次**：请求上下文与会话清理绑定 `siteId` 与 `sessionVersion`（登录流程绑定尝试代次）；旧代次响应不得覆盖当前会话或把用户带回已退出的流程。`ShellStoreHolder` 按 `siteId:sessionVersion` 隔离 `SiteSession` 与 `ViewModelStore`，切站或登出后旧外壳随动画结束销毁，跨页筛选与高亮随会话释放。
 3. **追加只用首屏查询**：列表分页通过 `PageSession` 将已提交查询（含时间窗）、原始游标、结果和阶段封装在同一快照内；加载下一页只能使用当前展示首屏的那次查询，首屏失败或切换查询时禁止沿用旧游标追加。
-4. **服务端修改后旧读不能回填**：详情页与设置页使用 `ReadGeneration`（或读代次）追踪整对象拉取；发起新读、开始写操作和完成写操作时作废旧读，防止在途的慢 GET 覆盖刚提交的业务修改。定价页通过 `PricingOperations` 显式接收读取和保存操作；保存与部分保存后的权威重读共用同步闸门，恢复读结束后才允许重试。
-5. **投影必须匹配当前输入版本**：在后台线程计算的展示投影（如令牌的筛选/排序投影、日志按站点币种生成的分段）提交前必须核对完整输入版本，过期结果直接丢弃或按最新输入重算。渠道列表的原始数据、测速集合、行内错误和行投影统一经 `commitProjection` 提交；保留未变行的实例复用。
+4. **服务端修改后旧读不能回填**：详情页与设置页使用 `ReadGeneration`（或读代次）追踪整对象拉取；发起新读、开始写操作和完成写操作时作废旧读，防止在途的慢 GET 覆盖刚提交的业务修改。定价页通过当前会话的 `SiteApis` 读取和保存配置。保存与部分保存后的权威重读共用同步闸门，恢复读结束后才允许重试。
+5. **投影必须匹配当前输入版本**：在后台线程计算的展示投影（如令牌的筛选/排序投影、日志按站点币种生成的分段）提交前必须核对完整输入版本，过期结果直接丢弃或按最新输入重算。渠道列表的原始数据、测速中集合、会话测速结果和行投影统一经 `commitProjection` 提交；保留未变行的实例复用。
 
 审计日志分别记录请求偏好与已展示范围。`AuditLogLoader` 随主列表返回实际 All/Self 范围，辅助失败计数使用同一范围；首屏成功时才同步权限提示和可用筛选项，刷新失败保留旧范围。追加页范围必须与首屏一致，发生降级时丢弃追加并重新加载首屏。
+
+## 焦点、键盘与交互状态
+
+- **状态只管布局与可见性；焦点与键盘只响应显式的用户事件，并且在目标节点实际完成组合 / 布局之后才执行。** 不要用「某个状态为真」在进入组合时推导出聚焦或弹键盘（从详情返回、旋转屏幕、进程恢复都会重新进入组合），也不要用毫秒延时去猜组合时机。
+- 搜索框（`MorphingSearchBox`）只在用户点搜索图标的那一刻聚焦；切换页面只收键盘，不关闭搜索、不清空关键词。
+- 点空白处收起输入法：没有任何控件接走的一次轻点（拖动、长按、多指不算）让焦点离开输入框、键盘收起，属于显式用户事件。只在窗口内容根上挂 `Modifier.dismissKeyboardOnBlankTap()`（`MainActivity` 一处、`AppBottomSheet` 一处），页面不要自己再写；它从不消费事件，按钮、胶囊、列表行、另一个输入框照常一次点中。
+- 输入框聚焦（含键盘已开时焦点换到另一个输入框）后，标签 + 输入框 + 下方提示 / 错误整组停在键盘与吸底按钮栏上方：`FormTextField`、`SearchField` 默认如此，自己拼的输入组合在组外层加 `Modifier.keepInViewWhileEditing()`。整组比可见区域还高时以光标为准，不追整组；只在聚焦、键盘高度和组高度变化时请求，不跟着每个字符滚动。
+- 表单校验失败后的「展开分组 → 滚动 → 聚焦」统一用 `ui/components/FieldReveal.kt`（`RevealTarget` + `RevealOnValidationFailure`）：页面只改展开状态，等目标挂载并完成入场后再滚动聚焦。
+- 可展开筛选条的展开、选中后停留再收起、返回键收起由组件自带的 `ExpandableStripState` 负责，页面不手写协程和 `BackHandler`。
+- **触摸所见即所得**：任何时刻（含进出场、展开、回弹动画进行中），手指落在看得见的列表、按钮、输入框上就由它响应；容器自己的拖动只在位移超过触控阈值后接管（不 `startDragImmediately`），动画用视觉停稳即结束的 tween，不留「看着停了、状态还没落定」的长尾；命中区域靠真实布局摆放或带 `clip` 的图层跟着视觉走；遮罩的「点空白关闭」用 `Modifier.onBlankTap`（滑动不算点击）。
+- 底部弹层统一用 `AppBottomSheet`，内部是 `Dialog` 窗口 + `AppSheetController`（位移的唯一写入方），不用 M3 `ModalBottomSheet`：后者把位移固定成带亚像素长尾的弹簧，长尾里按下会被弹层拖拽抢走、在列表上一滑会把弹层当场关掉，半屏时列表上滑也必然先展开弹层，这些都写死在 M3 内部。`onDismissRequest` 只在收起动画正常跑完时调用；可展开弹层的展开入口只有拖顶部栏和挂了 `expandSheetOnFocus()` 的搜索框。
+- 带草稿和异步提交的表单弹层，其打开状态、草稿、提交中与错误由 ViewModel 持有（见 `UsersViewModel`、`UserDetailViewModel`）；纯菜单 / 确认弹层的显隐用 `rememberSaveable`。
+- 二次验证是服务端的要求而不是客户端的前置条件：`SecurityVerifier` 先预检，服务端没有该项验证（路由不存在或不认识该范围）时直接回调宿主执行原操作，并在 `SiteSession` 按会话记住路由缺失。
+
+## 渠道表单的写入规则
+
+编辑保存不得改变用户没有碰过的服务端数据：`setting` / `settings` 以原始 JSON 对象为底，只覆盖当前类型适用且由本客户端管理的键，未知键与当前类型不展示的键保留原值；受管键都没变时原字符串逐字节带回。新增一个受管键只在 `ChannelSettingSpecs.kt` 的规格表里加一行。
 
 ## 代码风格
 
