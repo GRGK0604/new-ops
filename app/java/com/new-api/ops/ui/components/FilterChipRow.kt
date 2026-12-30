@@ -53,7 +53,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.newapi.ops.ui.theme.AppTheme
-import com.newapi.ops.ui.theme.ChipCountTabularStyle
 import com.newapi.ops.ui.theme.ChipLabelStyle
 import com.newapi.ops.ui.theme.Motion
 
@@ -88,7 +87,6 @@ private val CapsuleFadeLength = 22.dp
  */
 private fun Modifier.capsuleEdgeFade(
     scrollState: ScrollState,
-    reverseScrolling: Boolean,
     strength: () -> Float,
 ): Modifier =
     graphicsLayer {
@@ -99,8 +97,7 @@ private fun Modifier.capsuleEdgeFade(
         if (k <= 0f || scrollState.maxValue <= 0) return@drawWithContent
         val start = CapsuleFadeStart.toPx()
         val fade = CapsuleFadeLength.toPx()
-        // Reverse scrolling counts from the end: value 0 shows the right end, so the hidden content is on the left.
-        val towardsStart = if (reverseScrolling) scrollState.maxValue - scrollState.value else scrollState.value
+        val towardsStart = scrollState.value
         val towardsEnd = scrollState.maxValue - towardsStart
         val left = k * (towardsStart / fade).coerceIn(0f, 1f)
         val right = k * (towardsEnd / fade).coerceIn(0f, 1f)
@@ -172,48 +169,31 @@ private fun Modifier.filterAnchor(): Modifier = layout { measurable, constraints
 
 enum class FilterChipStyle {
     Default,
-    Selected,
     ActiveFilter,
     Expanded,
 }
 
-/**
- * The horizontally scrolling row every filter strip sits in.
- *
- * [inline] is for a strip placed inside page content instead of the top bar band: no band padding around the chips,
- * soft edges wherever content is scrolled out of view, and with [reverseScrolling] the row is anchored at its end
- * (scroll position 0 shows the end, content grows towards the start).
- */
 @Composable
 fun FilterChipRow(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
-    inline: Boolean = false,
-    reverseScrolling: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val floating = LocalFilterFloating.current
     val fadeStrength = animateFloatAsState(
-        targetValue = if (floating || inline) 1f else 0f,
+        targetValue = if (floating) 1f else 0f,
         animationSpec = Motion.standardTween(Motion.Medium),
         label = "capsule_edge_fade",
     )
     Row(
         modifier = modifier
-            .then(if (inline) Modifier else Modifier.filterAnchor())
-            .capsuleEdgeFade(scrollState, reverseScrolling) { fadeStrength.value }
-            .horizontalScroll(scrollState, reverseScrolling = reverseScrolling)
-            .then(
-                if (inline) {
-                    Modifier
-                } else {
-                    Modifier.padding(
-                        start = FilterBarTokens.HorizontalPad,
-                        end = FilterBarTokens.HorizontalPad,
-                        top = 0.dp,
-                        bottom = FilterBarTokens.BottomPad,
-                    )
-                },
+            .filterAnchor()
+            .capsuleEdgeFade(scrollState) { fadeStrength.value }
+            .horizontalScroll(scrollState)
+            .padding(
+                start = FilterBarTokens.HorizontalPad,
+                end = FilterBarTokens.HorizontalPad,
+                bottom = FilterBarTokens.BottomPad,
             ),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -239,19 +219,16 @@ fun AppFilterChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     style: FilterChipStyle = FilterChipStyle.Default,
-    count: Int? = null,
     trailingIcon: ImageVector? = null,
 ) {
     val colors = AppTheme.colors
     val targetBg = when (style) {
         FilterChipStyle.Default -> colors.bg.copy(alpha = 0f)
-        FilterChipStyle.Selected -> colors.ink
         FilterChipStyle.ActiveFilter -> colors.primarySoft
         FilterChipStyle.Expanded -> colors.bg2
     }
     val targetText = when (style) {
         FilterChipStyle.Default -> colors.ink2
-        FilterChipStyle.Selected -> colors.bg
         FilterChipStyle.ActiveFilter -> colors.onPrimarySoft
         FilterChipStyle.Expanded -> colors.ink
     }
@@ -266,8 +243,7 @@ fun AppFilterChip(
         label = "chip_fg",
     )
 
-    val isSelected = style == FilterChipStyle.Selected || style == FilterChipStyle.ActiveFilter
-    val desc = if (count != null) "$label $count" else label
+    val isSelected = style == FilterChipStyle.ActiveFilter
 
     Row(
         modifier = modifier
@@ -276,7 +252,7 @@ fun AppFilterChip(
             .background(bg)
             .clickable(onClick = onClick)
             .clearAndSetSemantics {
-                contentDescription = desc
+                contentDescription = label
                 role = Role.Button
                 selected = isSelected
                 onClick { onClick(); true }
@@ -296,13 +272,6 @@ fun AppFilterChip(
             style = ChipLabelStyle,
             modifier = Modifier.widthIn(max = ChipLabelMaxWidth),
         )
-        if (count != null) {
-            RollingNumber(
-                text = count.toString(),
-                color = textColor.copy(alpha = 0.75f),
-                style = ChipCountTabularStyle,
-            )
-        }
         if (trailingIcon != null) {
             Icon(
                 imageVector = trailingIcon,

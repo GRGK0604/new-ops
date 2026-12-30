@@ -32,11 +32,11 @@ app/java/com/new-api/ops/
     common/              PagingState.kt、UiMessage.kt、StatusLevel.kt、SheetSubmitState.kt、SecurityVerification.kt、TimeRange.kt（日志 / 概览共用的时间范围预设）
     state/               纯逻辑状态原语：paging/PageSession.kt、Selection.kt、ReadGeneration.kt
     components/          跨页面复用的 UI 组件（GlassSurface、FloatingTopBar、FloatingFilters、SubPageScaffold、Buttons、ExpandableFilterStrip、TimeRangeStrip、DateRangePickerSheet、FieldReveal …）
-    nav/                 路由、侧滑抽屉导航、外壳、ShellStoreHolder 与 DrawerBadgesViewModel
+    nav/                 AppNavHost 持有站点外壳与 ShellStoreHolder，MainTabsShell 协调抽屉与标签，ShellRoutes 按功能注册路由，SubScreen 定义子页转场
     home/                概览页、图表、公告弹层、时间窗解析（UsageWindow）及聚合纯函数
     channels/            渠道列表、详情、表单、模型映射编辑及统一投影提交/测速/批量编辑协调器；表单的扩展选项由 ChannelSettingSpecs.kt 的声明式字段规格表驱动，ChannelSettingsCodec.kt 负责 `setting` / `settings` 编解码与请求构造
     tokens/              令牌列表、详情、表单、创建结果页
-    logs/                日志列表、详情、查询解析/分段投影与 AuditLogLoader 实际范围协调
+    logs/                LogsViewModel 管筛选，LogPageQuery 解析查询并取统计，LogPages 统一提交分页和投影，AuditLogLoader 协调实际范围，AuditActions 按领域解释动作
     settings/            应用设置、主题选择、站点管理、偏好与关于页
     me/                  个人页、站点切换、弹层及 me/security/（账号安全）
     admin/               管理员页：codes/、groups/、pricing/、system/、users/
@@ -58,6 +58,10 @@ app/java/com/new-api/ops/
 
 审计日志分别记录请求偏好与已展示范围。`AuditLogLoader` 随主列表返回实际 All/Self 范围，辅助失败计数使用同一范围；首屏成功时才同步权限提示和可用筛选项，刷新失败保留旧范围。追加页范围必须与首屏一致，发生降级时丢弃追加并重新加载首屏。
 
+渠道搜索只在首屏关键词无结果时尝试模型匹配，后续页与启用、禁用计数沿用首屏确定的匹配字段。普通日志在「全部」下按 Request ID 查询时，分页完整前错误数未知，完整后从实际记录统计。
+
+选项接口每次只写一张表。定价切换先写目标价格或补齐倍率，再移除原配置。删除分组先撤下用户可选项，再删除倍率。中途失败时回读实际配置，重试仅写差异。Root 取得完整配置后可删除仅剩用户可选项的分组，始终保护 default。
+
 ## 焦点、键盘与交互状态
 
 - **状态只管布局与可见性；焦点与键盘只响应显式的用户事件，并且在目标节点实际完成组合 / 布局之后才执行。** 不要用「某个状态为真」在进入组合时推导出聚焦或弹键盘（从详情返回、旋转屏幕、进程恢复都会重新进入组合），也不要用毫秒延时去猜组合时机。
@@ -68,10 +72,13 @@ app/java/com/new-api/ops/
 - 可展开筛选条的展开、选中后停留再收起、返回键收起由组件自带的 `ExpandableStripState` 负责，页面不手写协程和 `BackHandler`。
 - **触摸所见即所得**：任何时刻（含进出场、展开、回弹动画进行中），手指落在看得见的列表、按钮、输入框上就由它响应；容器自己的拖动只在位移超过触控阈值后接管（不 `startDragImmediately`），动画用视觉停稳即结束的 tween，不留「看着停了、状态还没落定」的长尾；命中区域靠真实布局摆放或带 `clip` 的图层跟着视觉走；遮罩的「点空白关闭」用 `Modifier.onBlankTap`（滑动不算点击）。
 - 底部弹层统一用 `AppBottomSheet`，内部是 `Dialog` 窗口 + `AppSheetController`（位移的唯一写入方），不用 M3 `ModalBottomSheet`：后者把位移固定成带亚像素长尾的弹簧，长尾里按下会被弹层拖拽抢走、在列表上一滑会把弹层当场关掉，半屏时列表上滑也必然先展开弹层，这些都写死在 M3 内部。`onDismissRequest` 只在收起动画正常跑完时调用；可展开弹层的展开入口只有拖顶部栏和挂了 `expandSheetOnFocus()` 的搜索框。
-- 带草稿和异步提交的表单弹层，其打开状态、草稿、提交中与错误由 ViewModel 持有（见 `UsersViewModel`、`UserDetailViewModel`）；纯菜单 / 确认弹层的显隐用 `rememberSaveable`。
+- 异步表单的打开状态、草稿、提交状态和错误由当前站点的 ViewModel 持有。个人页的兑换码草稿只保留在内存中。提交期间给 `AppBottomSheet` 传入 `dismissEnabled = false`，由控制器阻止返回、遮罩和下拉收起弹层。失败后保留输入供重试。使用 `SheetSubmitState` 的表单由 `SubmitStateEffect` 对照打开时的成功序号收起，旋转重建时沿用该序号。
+- 纯菜单和确认弹层的显隐用 `rememberSaveable`。
 - 二次验证是服务端的要求而不是客户端的前置条件：`SecurityVerifier` 先预检，服务端没有该项验证（路由不存在或不认识该范围）时直接回调宿主执行原操作，并在 `SiteSession` 按会话记住路由缺失。
 
 ## 渠道表单的写入规则
+
+渠道优先级按可空 Long 读写。编辑时保留未修改的 `model_mapping` 原文，无法解析时显示原始 JSON 并提示。可视化和 JSON 模式在切换与保存前校验模型名和重复映射，明确清空才覆盖已有映射。Vertex AI 服务账号预览使用完整对象，多账号数组使用第一个对象。
 
 编辑保存不得改变用户没有碰过的服务端数据：`setting` / `settings` 以原始 JSON 对象为底，只覆盖当前类型适用且由本客户端管理的键，未知键与当前类型不展示的键保留原值；受管键都没变时原字符串逐字节带回。新增一个受管键只在 `ChannelSettingSpecs.kt` 的规格表里加一行。
 

@@ -1,6 +1,5 @@
 package com.newapi.ops.ui.channels
 
-import com.newapi.ops.ui.components.keepInViewWhileEditing
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.clickable
@@ -51,6 +50,7 @@ import com.newapi.ops.ui.components.PillTextField
 import com.newapi.ops.ui.components.SegmentedControl
 import com.newapi.ops.ui.components.TextLinkAction
 import com.newapi.ops.ui.components.flashBackground
+import com.newapi.ops.ui.components.keepInViewWhileEditing
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.FormHintStyle
 import com.newapi.ops.ui.theme.FormLabelStyle
@@ -74,9 +74,7 @@ internal fun ModelMappingSection(
     onApplyTemplate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = AppTheme.colors
     val density = LocalDensity.current
-    val modeLabels = remember { MappingEditMode.entries.map { it.label } }
     val swapOffsetPx = remember(density) { with(density) { 4.dp.roundToPx() } }
     // 首次组合时已有的行不播放 mapIn；之后新加入的行才播放。
     val knownIds = remember { rows.mapTo(HashSet()) { it.id } }
@@ -88,25 +86,7 @@ internal fun ModelMappingSection(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text = "模型重定向", color = colors.ink2, style = FormLabelStyle, modifier = Modifier.padding(start = 2.dp))
-            SegmentedControl(
-                options = modeLabels,
-                selectedIndex = mode.ordinal,
-                onSelect = { onSwitchMode(MappingEditMode.entries[it]) },
-                compact = true,
-            )
-        }
-        Text(
-            text = "请求里用的模型名 → 实际发给上游的模型名",
-            color = colors.ink3,
-            style = FormHintStyle,
-            modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 12.dp),
-        )
+        MappingHeader(mode, onSwitchMode)
 
         // JSON 模式下输入框、「填入模板」和下方错误是一组，聚焦时一起停在键盘和保存栏上方；
         // 可视模式由每一行自己成组（见 MappingVisualRow），这里不再套一层。
@@ -122,67 +102,13 @@ internal fun ModelMappingSection(
             ) { activeMode ->
                 when (activeMode) {
                     MappingEditMode.Visual -> Column(modifier = Modifier.fillMaxWidth()) {
-                        if (rows.isEmpty()) {
-                            Text(
-                                text = "还没有映射，请求里的模型名会原样发给上游",
-                                color = colors.ink3,
-                                style = FormHintStyle,
-                                modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 12.dp),
-                            )
-                        } else {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                rows.forEach { row ->
-                                    key(row.id) {
-                                        val isNew = remember { knownIds.add(row.id) }
-                                        MappingVisualRow(
-                                            row = row,
-                                            animateIn = isNew,
-                                            requestFocus = pendingFocusRowId == row.id,
-                                            onFocusHandled = {
-                                                if (pendingFocusRowId == row.id) pendingFocusRowId = null
-                                            },
-                                            onFromChange = { onUpdateFrom(row.id, it) },
-                                            onPickTarget = { onOpenPicker(row.id) },
-                                            onRemove = { onRemoveRow(row.id) },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PillButton(
-                                text = "添加映射",
-                                icon = Icons.Default.Add,
-                                onClick = { pendingFocusRowId = onAddRow() },
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextLinkAction(text = "填入模板", onClick = onApplyTemplate)
-                        }
+                        MappingRows(
+                            rows, knownIds, pendingFocusRowId, { pendingFocusRowId = it },
+                            onAddRow, onUpdateFrom, onOpenPicker, onRemoveRow, onApplyTemplate,
+                        )
                     }
                     MappingEditMode.Json -> Column(modifier = Modifier.fillMaxWidth()) {
-                        FormTextField(
-                            value = jsonText,
-                            onValueChange = onUpdateJson,
-                            placeholder = "{\"gpt-4o\": \"gpt-4.1\"}",
-                            singleLine = false,
-                            textStyle = JsonInputStyle,
-                            isError = error != null,
-                            modifier = Modifier.heightIn(min = 136.dp),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            TextLinkAction(text = "填入模板", onClick = onApplyTemplate)
-                        }
+                        MappingJsonFields(jsonText, onUpdateJson, error, onApplyTemplate)
                     }
                 }
             }
@@ -210,7 +136,6 @@ private fun MappingVisualRow(
     onPickTarget: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val colors = AppTheme.colors
     val density = LocalDensity.current
     val appear = remember { Animatable(if (animateIn) 0f else 1f) }
     val leave = remember { Animatable(1f) }
@@ -253,71 +178,197 @@ private fun MappingVisualRow(
             },
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        MappingSource(row, focusRequester, onFromChange, removing) { removing = true }
+
+        MappingTarget(row, onPickTarget)
+    }
+}
+
+@Composable
+private fun MappingHeader(mode: MappingEditMode, onSwitchMode: (MappingEditMode) -> Unit) {
+    val colors = AppTheme.colors
+    val modeLabels = remember { MappingEditMode.entries.map { it.label } }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = "模型重定向", color = colors.ink2, style = FormLabelStyle, modifier = Modifier.padding(start = 2.dp))
+        SegmentedControl(
+            options = modeLabels,
+            selectedIndex = mode.ordinal,
+            onSelect = { onSwitchMode(MappingEditMode.entries[it]) },
+            compact = true,
+        )
+    }
+    Text(
+        text = "请求里用的模型名 → 实际发给上游的模型名",
+        color = colors.ink3,
+        style = FormHintStyle,
+        modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 12.dp),
+    )
+}
+
+@Composable
+private fun MappingRows(
+    rows: List<MappingRow>,
+    knownIds: MutableSet<Long>,
+    pendingFocusRowId: Long?,
+    onPendingFocus: (Long?) -> Unit,
+    onAddRow: () -> Long,
+    onUpdateFrom: (Long, String) -> Unit,
+    onOpenPicker: (Long) -> Unit,
+    onRemoveRow: (Long) -> Unit,
+    onApplyTemplate: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    if (rows.isEmpty()) {
+        Text(
+            text = "还没有映射，请求里的模型名会原样发给上游",
+            color = colors.ink3,
+            style = FormHintStyle,
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 12.dp),
+        )
+    } else {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            PillTextField(
-                value = row.from,
-                onValueChange = onFromChange,
-                placeholder = "请求里的模型名",
-                mono = true,
-                focusRequester = focusRequester,
-                modifier = Modifier.weight(1f),
-            )
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = !removing) { removing = true }
-                    .semantics {
-                        contentDescription = "删除映射 ${row.from}"
-                        role = Role.Button
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Default.Close, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(20.dp))
+            rows.forEach { row ->
+                key(row.id) {
+                    val isNew = remember { knownIds.add(row.id) }
+                    MappingVisualRow(
+                        row = row,
+                        animateIn = isNew,
+                        requestFocus = pendingFocusRowId == row.id,
+                        onFocusHandled = {
+                            if (pendingFocusRowId == row.id) onPendingFocus(null)
+                        },
+                        onFromChange = { onUpdateFrom(row.id, it) },
+                        onPickTarget = { onOpenPicker(row.id) },
+                        onRemove = { onRemoveRow(row.id) },
+                    )
+                }
             }
         }
+    }
 
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PillButton(
+            text = "添加映射",
+            icon = Icons.Default.Add,
+            onClick = { onPendingFocus(onAddRow()) },
+            modifier = Modifier.weight(1f),
+        )
+        TextLinkAction(text = "填入模板", onClick = onApplyTemplate)
+    }
+}
+
+@Composable
+private fun MappingJsonFields(
+    jsonText: String,
+    onUpdateJson: (String) -> Unit,
+    error: String?,
+    onApplyTemplate: () -> Unit,
+) {
+    FormTextField(
+        value = jsonText,
+        onValueChange = onUpdateJson,
+        placeholder = "{\"gpt-4o\": \"gpt-4.1\"}",
+        singleLine = false,
+        textStyle = JsonInputStyle,
+        isError = error != null,
+        modifier = Modifier.heightIn(min = 136.dp),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        TextLinkAction(text = "填入模板", onClick = onApplyTemplate)
+    }
+}
+
+@Composable
+private fun MappingSource(
+    row: MappingRow,
+    focusRequester: FocusRequester,
+    onFromChange: (String) -> Unit,
+    removing: Boolean,
+    onRemove: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PillTextField(
+            value = row.from,
+            onValueChange = onFromChange,
+            placeholder = "请求里的模型名",
+            mono = true,
+            focusRequester = focusRequester,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(enabled = !removing) { onRemove() }
+                .semantics {
+                    contentDescription = "删除映射 ${row.from}"
+                    role = Role.Button
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.Close, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun MappingTarget(row: MappingRow, onPickTarget: () -> Unit) {
+    val colors = AppTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.SubdirectoryArrowRight,
+            contentDescription = null,
+            tint = colors.ink3,
+            modifier = Modifier.width(22.dp).size(18.dp),
+        )
+        val hasTarget = row.to.isNotBlank()
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .weight(1f)
+                .height(40.dp)
+                .flashBackground(flashKey = row.to, base = colors.bg2, shapeRadius = 20.dp)
+                .clickable(onClick = onPickTarget)
+                .clearAndSetSemantics {
+                    contentDescription = if (hasTarget) "实际调用 ${row.to}" else "选择实际调用的模型"
+                    role = Role.DropdownList
+                    onClick { onPickTarget(); true }
+                }
+                .padding(start = 14.dp, end = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.Filled.SubdirectoryArrowRight,
-                contentDescription = null,
-                tint = colors.ink3,
-                modifier = Modifier.width(22.dp).size(18.dp),
+            Text(
+                text = if (hasTarget) row.to else "选择实际调用的模型",
+                color = if (hasTarget) colors.ink else colors.ink3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = if (hasTarget) PillInputMonoStyle else PillInputStyle,
+                modifier = Modifier.weight(1f),
             )
-            val hasTarget = row.to.isNotBlank()
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(40.dp)
-                    .flashBackground(flashKey = row.to, base = colors.bg2, shapeRadius = 20.dp)
-                    .clickable(onClick = onPickTarget)
-                    .clearAndSetSemantics {
-                        contentDescription = if (hasTarget) "实际调用 ${row.to}" else "选择实际调用的模型"
-                        role = Role.DropdownList
-                        onClick { onPickTarget(); true }
-                    }
-                    .padding(start = 14.dp, end = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (hasTarget) row.to else "选择实际调用的模型",
-                    color = if (hasTarget) colors.ink else colors.ink3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = if (hasTarget) PillInputMonoStyle else PillInputStyle,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(18.dp))
-            }
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = colors.ink3, modifier = Modifier.size(18.dp))
         }
     }
 }

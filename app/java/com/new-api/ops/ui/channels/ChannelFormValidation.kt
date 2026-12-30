@@ -11,7 +11,7 @@ data class ValidatedChannelForm(
     val modelsCsv: String,
     val groupCsv: String,
     val autoBanInt: Int,
-    val encodedMapping: String,
+    val encodedMapping: String?,
     val testModel: String,
     val tag: String,
     val remark: String,
@@ -64,7 +64,12 @@ fun validateChannelForm(
     }
 
     validateOverrides(state, errorMap)
-    val encodedMapping = encodeMapping(state, json, errorMap)
+    val draft = state.mappingDraft()
+    val unchanged = state.isEdit && draft == state.initialSnapshot?.mapping
+    val encodedMapping = if (unchanged) null else {
+        draft.error?.let { errorMap[ChannelFormField.Mapping] = it }
+        if (draft.entries.isEmpty()) "" else json.encodeToString(draft.entries.toMap())
+    }
 
     val errors = FormErrors(errorMap)
     if (errors.hasAny) {
@@ -131,55 +136,30 @@ private fun validateOverrides(state: ChannelFormState, errorMap: MutableMap<Chan
     }
 }
 
-private fun encodeMapping(
-    state: ChannelFormState,
-    json: Json,
-    errorMap: MutableMap<ChannelFormField, String>,
-): String = when (state.mappingMode) {
-        MappingEditMode.Json -> {
-            val raw = state.mappingJson.trim()
-            if (raw.isEmpty()) {
-                ""
-            } else {
-                val parsed = Channel.parseModelMapping(raw)
-                if (parsed == null) {
-                    errorMap[ChannelFormField.Mapping] = "模型重定向不是有效的 JSON（值必须为字符串）"
-                    ""
-                } else if (parsed.isEmpty()) {
-                    ""
-                } else {
-                    json.encodeToString(parsed)
-                }
+/** 两种编辑模式共用同一份有序草稿。判重之前保留所有行，避免转成 Map 时覆盖同名项。 */
+data class MappingDraft(
+    val entries: List<Pair<String, String>>,
+    val invalidJson: String? = null,
+) {
+    val error: String?
+        get() {
+            if (invalidJson != null) return "模型重定向必须是字符串键值组成的 JSON 对象"
+            val seen = mutableSetOf<String>()
+            for ((index, pair) in entries.withIndex()) {
+                val (from, to) = pair
+                if (from.isEmpty()) return "第 ${index + 1} 条映射缺少请求模型名"
+                if (to.isEmpty()) return "「$from」还没选择实际调用的模型"
+                if (!seen.add(from)) return "「$from」重复映射了"
             }
+            return null
         }
-        MappingEditMode.Visual -> {
-            val out = LinkedHashMap<String, String>()
-            var mappingErr: String? = null
-            for ((idx, row) in state.mappingRows.withIndex()) {
-                val from = row.from.trim()
-                val to = row.to.trim()
-                if (from.isEmpty() && to.isEmpty()) continue
-                if (from.isEmpty()) {
-                    mappingErr = "第 ${idx + 1} 条映射缺少请求模型名"
-                    break
-                }
-                if (to.isEmpty()) {
-                    mappingErr = "「$from」还没选择实际调用的模型"
-                    break
-                }
-                if (from in out) {
-                    mappingErr = "「$from」重复映射了"
-                    break
-                }
-                out[from] = to
-            }
-            if (mappingErr != null) {
-                errorMap[ChannelFormField.Mapping] = mappingErr
-                ""
-            } else if (out.isNotEmpty()) {
-                json.encodeToString(out)
-            } else {
-                ""
-            }
-        }
-    }
+}
+
+internal fun ChannelFormState.mappingDraft(): MappingDraft = when (mappingMode) {
+    MappingEditMode.Visual -> MappingDraft(mappingRows.mapNotNull {
+        if (it.from.isBlank() && it.to.isBlank()) null else it.from.trim() to it.to.trim()
+    })
+    MappingEditMode.Json -> Channel.parseModelMapping(mappingJson)?.let { parsed ->
+        MappingDraft(parsed.map { (from, to) -> from.trim() to to.trim() })
+    } ?: MappingDraft(emptyList(), invalidJson = mappingJson)
+}

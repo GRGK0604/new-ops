@@ -44,8 +44,12 @@ fun formatQuota(
 }
 
 fun formatPriceNumber(value: Double): String =
-    if (value == value.toLong().toDouble()) value.toLong().toString()
-    else String.format(Locale.US, "%.4f", value).trimEnd('0').trimEnd('.')
+    when {
+        value == value.toLong().toDouble() -> value.toLong().toString()
+        abs(value) < 0.0001 -> BigDecimal.valueOf(value).round(java.math.MathContext(4))
+            .stripTrailingZeros().let { if (it.scale() <= 10) it.toPlainString() else it.toString() }
+        else -> String.format(Locale.US, "%.4f", value).trimEnd('0').trimEnd('.')
+    }
 
 /** 展示值可能已四舍五入，编辑回填需保留能还原原值的精度。 */
 fun Double.asPricingInput(): String =

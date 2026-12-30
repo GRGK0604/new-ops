@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,26 +21,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.newapi.ops.data.model.LogType
 import com.newapi.ops.ui.components.AppBottomSheet
 import com.newapi.ops.ui.components.AppPrimaryButton
 import com.newapi.ops.ui.components.AppSecondaryButton
+import com.newapi.ops.ui.components.AppSheetScope
 import com.newapi.ops.ui.components.FieldLabel
 import com.newapi.ops.ui.components.FormTextField
 import com.newapi.ops.ui.components.SelectableChip
 import com.newapi.ops.ui.components.SelectableChipPadding
-import com.newapi.ops.ui.theme.ChipLabelStyle
 import com.newapi.ops.ui.theme.AppTheme
+import com.newapi.ops.ui.theme.ChipLabelStyle
 
 /**
  * 日志筛选弹层：类型、模型，管理员另有渠道与用户名。令牌筛选不在这里（从令牌详情进入、搜索框按令牌名解析，
  * 筛选条下方的「令牌」条件胶囊可以清除），「查看结果」保留已有的令牌筛选，「重置」连同它一起清空。
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun LogFilterSheet(
     state: LogsState,
@@ -49,7 +48,6 @@ internal fun LogFilterSheet(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = AppTheme.colors
     var pickedType by remember(state.logType) { mutableStateOf(state.logType) }
     var modelInput by remember(state.modelName) { mutableStateOf(state.modelName) }
     var channelInput by remember(state.channelId) { mutableStateOf(state.channelId?.toString().orEmpty()) }
@@ -73,56 +71,11 @@ internal fun LogFilterSheet(
             }
 
             // Model name
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FormTextField(
-                    value = modelInput,
-                    onValueChange = { modelInput = it },
-                    label = "模型",
-                    placeholder = "输入模型名，留空不限",
-                )
-                if (state.modelOptions.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        state.modelOptions.take(14).forEach { m ->
-                            SelectableChip(
-                                label = m,
-                                selected = modelInput == m,
-                                mono = true,
-                                onClick = { modelInput = if (modelInput == m) "" else m },
-                            )
-                        }
-                    }
-                }
-            }
+            LogModelFilter(state, modelInput) { modelInput = it }
 
             // Admin-only filters
             if (state.isAdmin) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FormTextField(
-                        value = channelInput,
-                        onValueChange = { input -> channelInput = input.filter { it.isDigit() } },
-                        label = "渠道 ID",
-                        placeholder = "输入渠道编号，留空不限",
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                    if (state.channelOptions.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            state.channelOptions.take(12).forEach { ch ->
-                                val selected = channelInput == ch.id.toString()
-                                SelectableChip(
-                                    label = "#${ch.id} ${ch.name}",
-                                    selected = selected,
-                                    onClick = { channelInput = if (selected) "" else ch.id.toString() },
-                                )
-                            }
-                        }
-                    }
-                }
+                LogChannelFilter(state, channelInput) { channelInput = it }
 
                 FormTextField(
                     value = usernameInput,
@@ -133,37 +86,8 @@ internal fun LogFilterSheet(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider(color = colors.line)
-        Spacer(Modifier.height(12.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            AppSecondaryButton(
-                text = "重置",
-                onClick = {
-                    onReset()
-                    close()
-                },
-                large = true,
-                modifier = Modifier.weight(1f),
-            )
-            AppPrimaryButton(
-                text = "查看结果",
-                onClick = {
-                    onApply(
-                        pickedType,
-                        modelInput,
-                        channelInput.toLongOrNull()?.takeIf { it > 0L },
-                        usernameInput,
-                    )
-                    close()
-                },
-                large = true,
-                modifier = Modifier.weight(1f),
-            )
+        LogFilterActions(onReset) {
+            onApply(pickedType, modelInput, channelInput.toLongOrNull()?.takeIf { it > 0L }, usernameInput)
         }
     }
 }
@@ -247,4 +171,93 @@ internal fun fitChipLine(
     val padding = Math.floorDiv(room - gaps * gapPx.first, 2 * count)
     if (padding >= paddingPx.first) return ChipLineFit(padding.coerceAtMost(paddingPx.last), gapPx.first)
     return null
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LogModelFilter(state: LogsState, modelInput: String, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FormTextField(
+            value = modelInput,
+            onValueChange = onChange,
+            label = "模型",
+            placeholder = "输入模型名，留空不限",
+        )
+        if (state.modelOptions.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                state.modelOptions.take(14).forEach { m ->
+                    SelectableChip(
+                        label = m,
+                        selected = modelInput == m,
+                        mono = true,
+                        onClick = { onChange(if (modelInput == m) "" else m) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppSheetScope.LogFilterActions(onReset: () -> Unit, onApply: () -> Unit) {
+    val colors = AppTheme.colors
+    Spacer(Modifier.height(14.dp))
+    HorizontalDivider(color = colors.line)
+    Spacer(Modifier.height(12.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AppSecondaryButton(
+            text = "重置",
+            onClick = {
+                onReset()
+                close()
+            },
+            large = true,
+            modifier = Modifier.weight(1f),
+        )
+        AppPrimaryButton(
+            text = "查看结果",
+            onClick = {
+                onApply()
+                close()
+            },
+            large = true,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LogChannelFilter(state: LogsState, channelInput: String, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FormTextField(
+            value = channelInput,
+            onValueChange = { input -> onChange(input.filter { it.isDigit() }) },
+            label = "渠道 ID",
+            placeholder = "输入渠道编号，留空不限",
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        if (state.channelOptions.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                state.channelOptions.take(12).forEach { ch ->
+                    val selected = channelInput == ch.id.toString()
+                    SelectableChip(
+                        label = "#${ch.id} ${ch.name}",
+                        selected = selected,
+                        onClick = { onChange(if (selected) "" else ch.id.toString()) },
+                    )
+                }
+            }
+        }
+    }
 }

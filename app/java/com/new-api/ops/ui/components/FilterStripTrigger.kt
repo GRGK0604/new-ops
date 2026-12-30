@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -122,7 +121,6 @@ internal fun measureTriggerWidth(targetLabel: String): Float {
 internal fun StripTrigger(
     label: StripLabel,
     description: String,
-    mirrored: Boolean,
     expanded: Boolean,
     isActive: Boolean,
     morph: FitMorph,
@@ -149,7 +147,7 @@ internal fun StripTrigger(
         label = "fexp_btn_fg",
     )
     val chevronRotation by animateFloatAsState(
-        targetValue = if (!expanded) 0f else if (mirrored) -90f else 90f,
+        targetValue = if (!expanded) 0f else 90f,
         animationSpec = Motion.moveTween(Motion.Slow),
         label = "fexp_chevron",
     )
@@ -157,7 +155,6 @@ internal fun StripTrigger(
         label = label.displayed,
         labelAlpha = { label.alpha.value },
         contentDescription = description,
-        mirrored = mirrored,
         expanded = expanded,
         background = triggerBg,
         foreground = triggerFg,
@@ -183,7 +180,6 @@ private fun FexpTrigger(
     label: String,
     labelAlpha: () -> Float,
     contentDescription: String,
-    mirrored: Boolean,
     expanded: Boolean,
     background: Color,
     foreground: Color,
@@ -237,11 +233,6 @@ private fun FexpTrigger(
             when {
                 // Chevron only (empty label): centred in the pill.
                 label.isEmpty() -> icon.placeRelative((w - icon.width) / 2, iconY)
-                // Mirror image: chevron towards the options (the start), label after it.
-                mirrored -> {
-                    icon.placeRelative(iconPad, iconY)
-                    text.placeRelative(w - FilterBarTokens.ChipLeadingPad.roundToPx() - text.width, textY)
-                }
                 else -> {
                     text.placeRelative(labelLeft(morph.layoutFit), textY)
                     icon.placeRelative(w - iconPad - icon.width, iconY)

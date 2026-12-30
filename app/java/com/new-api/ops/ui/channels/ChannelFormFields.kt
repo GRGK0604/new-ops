@@ -240,9 +240,9 @@ internal fun ChannelGroupsSection(
 
 @Composable
 internal fun ChannelPriorityWeightSection(
-    priority: Int,
+    priority: Long,
     weight: Int,
-    onPriorityChange: (Int) -> Unit,
+    onPriorityChange: (Long) -> Unit,
     onWeightChange: (Int) -> Unit,
 ) {
     val colors = AppTheme.colors
@@ -256,8 +256,8 @@ internal fun ChannelPriorityWeightSection(
                 Stepper(
                     value = priority,
                     onValueChange = onPriorityChange,
-                    minValue = -99,
-                    maxValue = 99,
+                    minValue = Long.MIN_VALUE,
+                    maxValue = Long.MAX_VALUE,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

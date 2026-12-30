@@ -1,8 +1,5 @@
 package com.newapi.ops.ui.components
 
-import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.DragScope
@@ -13,20 +10,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.util.lerp
 import com.newapi.ops.ui.theme.Motion
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 // ---------------------------------------------------------------------------------------------------------------
 // 几何与落点判定。
@@ -233,6 +233,16 @@ internal class AppSheetController(
     private val afterHidden = mutableListOf<() -> Unit>()
     private var dismissed = false
     private var inputReleasedThisDrag = false
+    var dismissEnabled by mutableStateOf(true)
+        private set
+
+    fun updateDismissEnabled(enabled: Boolean) {
+        dismissEnabled = enabled
+        // 提交可能始于下拉或收起途中。先撤销这次关闭，否则宿主拒绝移除时会留下不可见的 Dialog。
+        if (!enabled && !dismissed && (isClosing || phase is SheetPhase.Dragging)) {
+            animateTo(if (expandable) SheetAnchor.Half else SheetAnchor.Full)
+        }
+    }
 
     fun onLayout(newAnchors: SheetAnchors, imeBottomPx: Int, imeTargetPx: Int) {
         anchors = newAnchors
@@ -323,7 +333,7 @@ internal class AppSheetController(
      * 已在收起时，[after] 接到这次收起后面；收起被拖动打断时，挂着的 [after] 一并作废（同原来的 `close`）。
      */
     fun dismiss(after: (() -> Unit)? = null) {
-        if (dismissed) return
+        if (dismissed || !dismissEnabled) return
         after?.let(afterHidden::add)
         if (isClosing) return
         releaseInput()
@@ -363,7 +373,7 @@ internal class AppSheetController(
 
     private fun beginDrag(fromContent: Boolean) {
         val a = anchors ?: return
-        if (dismissed) return
+        if (dismissed || !dismissEnabled) return
         val current = offset(a)
         val start = targetAnchor
         animation?.cancel()

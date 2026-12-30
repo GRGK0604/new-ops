@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
@@ -14,20 +13,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
 /**
  * 展开时先让出一级筛选的位置，再按离触发按钮的距离依次展开选项。
- * 悬浮时保持按钮位置和标签直到收起。镜像模式只占用收起时的宽度，向左展开。
+ * 悬浮时保持按钮位置和标签直到收起。
  * [trailingContent] 位于整行末尾，折叠为胶囊或展开选项时隐藏。
  * [restContent] 中的单个 [FilterPillGroup] 会跟随胶囊宽度调整内边距。
  */
@@ -41,21 +38,14 @@ fun ExpandableFilterStrip(
     selectedOptionIndex: Int,
     onOptionClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    direction: FilterStripDirection = FilterStripDirection.StartToEnd,
-    triggerDescription: String? = null,
-    optionsLeading: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
     restContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val expanded = state.expanded
     BackHandler(enabled = expanded) { state.collapse() }
-    val mirrored = direction == FilterStripDirection.EndToStart
-    require(!mirrored || trailingContent == null) { "EndToStart strips have no trailing slot" }
-    // Option stagger / indicator delays count from the trigger outwards; the leading extra comes first.
-    val leadingSlots = if (optionsLeading != null) 1 else 0
     val density = LocalDensity.current
     val floating = LocalFilterFloating.current
-    val choreography = rememberStripMotion(expanded, options.size, selectedOptionIndex, leadingSlots)
+    val choreography = rememberStripMotion(expanded, options.size, selectedOptionIndex)
     val animatingOpen by remember {
         derivedStateOf { choreography.targetExpanded || !choreography.isSettled }
     }
@@ -78,11 +68,10 @@ fun ExpandableFilterStrip(
         }
     }
     val firstLevel = rememberStripFit(baseFit, targetWidth, restContent != null)
-    FilterStripLayout(expanded, mirrored, choreography, baseFit, firstLevel, label, trailingContent, modifier) {
+    FilterStripLayout(expanded, choreography, baseFit, firstLevel, label, trailingContent, modifier) {
         StripTrigger(
             label = label,
-            description = triggerDescription ?: targetLabel,
-            mirrored = mirrored,
+            description = targetLabel,
             expanded = expanded,
             isActive = isActive,
             morph = firstLevel.morph,
@@ -110,97 +99,34 @@ fun ExpandableFilterStrip(
                 }
             }
         }
-        StripOptions(state, mirrored, choreography, options, selectedOptionIndex, onOptionClick, optionsLeading)
+        StripOptions(state, choreography, options, selectedOptionIndex, onOptionClick)
     }
 }
 
 @Composable
 private fun StripOptions(
     state: ExpandableStripState,
-    mirrored: Boolean,
     choreography: FexpChoreography,
     options: List<String>,
     selectedOptionIndex: Int,
     onOptionClick: (Int) -> Unit,
-    optionsLeading: (@Composable () -> Unit)?,
 ) {
     val density = LocalDensity.current
-    val leadingSlots = if (optionsLeading != null) 1 else 0
-    val optSlidePx = with(density) { (-8).dp.toPx() } * if (mirrored) -1f else 1f
-    Box(Modifier.layoutId(ID_FEXP_OPTS).height(FilterBarTokens.ChipHeight).optionReveal(state, mirrored, choreography)) {
+    val optSlidePx = with(density) { (-8).dp.toPx() }
+    Box(Modifier.layoutId(ID_FEXP_OPTS).height(FilterBarTokens.ChipHeight).optionReveal(state, choreography)) {
         // Options never auto-scroll: that would drag the trigger out from under the finger.
         CompositionLocalProvider(LocalFilterFloating provides false) {
-            // Mirrored, the first option sits next to the trigger, i.e. at the end of the row.
-            val shownOptions = if (mirrored) options.asReversed() else options
-            val toLogical = { shown: Int -> if (mirrored) options.lastIndex - shown else shown }
-            val pills: @Composable () -> Unit = {
-                FilterPillGroup(
-                    options = shownOptions,
-                    selectedIndex = if (selectedOptionIndex in options.indices) {
-                        toLogical(selectedOptionIndex)
-                    } else {
-                        -1
-                    },
-                    onSelect = { onOptionClick(toLogical(it)) },
-                    indicatorAlpha = { choreography.indicatorAlpha() },
-                    optionLayer = { idx ->
-                        val slot = toLogical(idx) + leadingSlots
-                        alpha = choreography.optionAlpha(slot)
-                        translationX = optSlidePx * choreography.optionTxFrac(slot)
-                    },
-                    // The reveal runs ahead of the staggered fade-in: an option inside the revealed
-                    // part can still be (nearly) invisible.
-                    optionTappable = { idx -> choreography.optionTappable(toLogical(idx) + leadingSlots) },
-                )
-            }
-            if (optionsLeading == null) {
-                pills()
-            } else {
-                LeadingOptionRow(choreography, optSlidePx, mirrored, optionsLeading, pills)
-            }
-        }
-    }
-}
-
-@Composable
-private fun LeadingOptionRow(
-    choreography: FexpChoreography,
-    optSlidePx: Float,
-    mirrored: Boolean,
-    optionsLeading: @Composable () -> Unit,
-    pills: @Composable () -> Unit,
-) {
-    // The leading control and its separator reveal together, first in the stagger.
-    val leading: @Composable () -> Unit = {
-        Box(
-            modifier = Modifier
-                .graphicsLayer {
-                    alpha = choreography.optionAlpha(0)
-                    translationX = optSlidePx * choreography.optionTxFrac(0)
-                }
-                .tapsOnlyWhen { _, _ -> choreography.optionTappable(0) },
-        ) {
-            optionsLeading()
-        }
-    }
-    val separator: @Composable () -> Unit = {
-        FilterSeparator(
-            modifier = Modifier.graphicsLayer { alpha = choreography.optionAlpha(0) },
-        )
-    }
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Read outwards from the trigger: leading control, separator, option pills.
-        if (mirrored) {
-            pills()
-            separator()
-            leading()
-        } else {
-            leading()
-            separator()
-            pills()
+            FilterPillGroup(
+                options = options,
+                selectedIndex = selectedOptionIndex.takeIf { it in options.indices } ?: -1,
+                onSelect = onOptionClick,
+                indicatorAlpha = { choreography.indicatorAlpha() },
+                optionLayer = { idx ->
+                    alpha = choreography.optionAlpha(idx)
+                    translationX = optSlidePx * choreography.optionTxFrac(idx)
+                },
+                optionTappable = choreography::optionTappable,
+            )
         }
     }
 }
@@ -208,7 +134,6 @@ private fun LeadingOptionRow(
 @Composable
 private fun Modifier.optionReveal(
     state: ExpandableStripState,
-    mirrored: Boolean,
     choreography: FexpChoreography,
 ): Modifier {
     val density = LocalDensity.current
@@ -225,7 +150,6 @@ private fun Modifier.optionReveal(
                 width = size.width.toFloat(),
                 clip = choreography.clipProgress(),
                 extraPx = clipExtraPx,
-                mirrored = mirrored,
             )
         }
         .drawWithContent {
@@ -234,15 +158,14 @@ private fun Modifier.optionReveal(
             if (clip >= 0.999f) {
                 drawContent()
             } else {
-                // Revealed from the trigger side: the left edge in the full-width strip, the
-                // right edge when mirrored. Same geometry as [isRevealed].
+                // 绘制和点击共用相同的展开边界。
                 val revealed = (size.width + clipExtraPx) * clip
                 clipPath.reset()
                 clipPath.addRoundRect(
                     RoundRect(
-                        left = if (mirrored) size.width - revealed else 0f,
+                        left = 0f,
                         top = 0f,
-                        right = if (mirrored) size.width else revealed,
+                        right = revealed,
                         bottom = size.height,
                         cornerRadius = CornerRadius(clipRadiusPx, clipRadiusPx),
                     ),

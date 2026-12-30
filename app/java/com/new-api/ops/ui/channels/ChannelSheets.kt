@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,6 +50,7 @@ import com.newapi.ops.data.model.Channel
 import com.newapi.ops.data.model.ChannelTypes
 import com.newapi.ops.ui.components.AppBottomSheet
 import com.newapi.ops.ui.components.AppPrimaryButton
+import com.newapi.ops.ui.components.AppSheetScope
 import com.newapi.ops.ui.components.LocalMenuBleed
 import com.newapi.ops.ui.components.MenuRow
 import com.newapi.ops.ui.components.RadioDot
@@ -62,7 +62,6 @@ import com.newapi.ops.util.formatRatio
 
 private val LabelMediumSemiBoldStyle = AppTypography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ChannelSortFilterSheet(
     currentSort: ChannelSort,
@@ -110,63 +109,15 @@ internal fun ChannelSortFilterSheet(
                 )
             }
 
-            if (typeCounts.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "渠道类型",
-                    color = colors.ink2,
-                    style = LabelMediumSemiBoldStyle,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                val sortedTypes = remember(typeCounts) { typeCounts.entries.sortedByDescending { it.value } }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    sortedTypes.forEach { (typeId, count) ->
-                        val isSelected = pickedType == typeId
-                        SelectableChip(
-                            label = ChannelTypes.nameOf(typeId),
-                            badge = count.toString(),
-                            selected = isSelected,
-                            onClick = { pickedType = if (isSelected) null else typeId },
-                        )
-                    }
-                }
-            }
+            ChannelTypeChoices(typeCounts, pickedType) { pickedType = it }
 
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "快捷操作",
-                color = colors.ink2,
-                style = LabelMediumSemiBoldStyle,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-            MenuRow(
-                title = "测速全部启用渠道",
-                icon = Icons.Default.Bolt,
-                trailingText = if (enabledCount > 0) "$enabledCount 个" else null,
-                onClick = {
-                    onTestAllEnabled()
-                    close()
-                },
-            )
-            MenuRow(
-                title = "新建渠道",
-                icon = Icons.Default.Add,
-                onClick = { close(onCreateChannel) },
-            )
-            MenuRow(
-                title = "管理分组",
-                icon = Icons.Outlined.Folder,
-                trailingText = if (groupCount > 0) "$groupCount 个" else null,
-                onClick = { close(onManageGroups) },
-            )
-            MenuRow(
-                title = "清理已禁用渠道",
-                icon = Icons.Outlined.Delete,
-                danger = true,
-                onClick = { close(onDeleteDisabled) },
+            ChannelShortcuts(
+                enabledCount,
+                groupCount,
+                onTestAllEnabled,
+                onCreateChannel,
+                onManageGroups,
+                onDeleteDisabled,
             )
 
             if (typeCounts.isNotEmpty()) {
@@ -184,7 +135,6 @@ internal fun ChannelSortFilterSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BulkGroupSheet(
     selectedChannels: List<Channel>,
@@ -192,7 +142,6 @@ internal fun BulkGroupSheet(
     onApply: (Map<String, TriGroupState>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = AppTheme.colors
     val initialStates = remember(selectedChannels, groups) {
         groups.associate { grp ->
             val cnt = selectedChannels.count { grp.name in it.groupList }
@@ -224,16 +173,6 @@ internal fun BulkGroupSheet(
                 val cur = states[grp.name] ?: TriGroupState.None
                 val init = initialStates[grp.name] ?: TriGroupState.None
                 val memberCount = selectedChannels.count { grp.name in it.groupList }
-                val titleText = if (grp.ratio != null) {
-                    "${grp.name} · ${formatRatio(grp.ratio)}"
-                } else {
-                    grp.name
-                }
-                val stateLabel = when (cur) {
-                    TriGroupState.All -> "全部加入"
-                    TriGroupState.Some -> "保持原样"
-                    TriGroupState.None -> "全部移出"
-                }
                 val toggleGroup = {
                     states[grp.name] = when (cur) {
                         TriGroupState.All -> TriGroupState.None
@@ -241,36 +180,7 @@ internal fun BulkGroupSheet(
                         TriGroupState.Some -> TriGroupState.All
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .bleedHorizontally(bleed)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = toggleGroup)
-                        .clearAndSetSemantics {
-                            contentDescription = "$titleText，已选渠道中有 $memberCount 个在此分组"
-                            stateDescription = stateLabel
-                            role = Role.Checkbox
-                            onClick { toggleGroup(); true }
-                        }
-                        .padding(horizontal = if (bleed > 0.dp) bleed else 8.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TriStateCheckboxBox(state = cur)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = titleText,
-                            color = colors.ink,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Text(
-                            text = "已选渠道中有 $memberCount 个在此分组",
-                            color = colors.ink3,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
+                BulkGroupRow(grp, cur, memberCount, toggleGroup)
             }
 
             Spacer(Modifier.height(14.dp))
@@ -316,6 +226,127 @@ private fun TriStateCheckboxBox(state: TriGroupState) {
                 modifier = Modifier.size(14.dp),
             )
             TriGroupState.None -> Unit
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChannelTypeChoices(typeCounts: Map<Int, Int>, pickedType: Int?, onPick: (Int?) -> Unit) {
+    val colors = AppTheme.colors
+    if (typeCounts.isNotEmpty()) {
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "渠道类型",
+            color = colors.ink2,
+            style = LabelMediumSemiBoldStyle,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        val sortedTypes = remember(typeCounts) { typeCounts.entries.sortedByDescending { it.value } }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            sortedTypes.forEach { (typeId, count) ->
+                val isSelected = pickedType == typeId
+                SelectableChip(
+                    label = ChannelTypes.nameOf(typeId),
+                    badge = count.toString(),
+                    selected = isSelected,
+                    onClick = { onPick(if (isSelected) null else typeId) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppSheetScope.ChannelShortcuts(
+    enabledCount: Int,
+    groupCount: Int,
+    onTestAllEnabled: () -> Unit,
+    onCreateChannel: () -> Unit,
+    onManageGroups: () -> Unit,
+    onDeleteDisabled: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    Spacer(Modifier.height(14.dp))
+    Text(
+        text = "快捷操作",
+        color = colors.ink2,
+        style = LabelMediumSemiBoldStyle,
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
+    MenuRow(
+        title = "测速全部启用渠道",
+        icon = Icons.Default.Bolt,
+        trailingText = if (enabledCount > 0) "$enabledCount 个" else null,
+        onClick = {
+            onTestAllEnabled()
+            close()
+        },
+    )
+    MenuRow(
+        title = "新建渠道",
+        icon = Icons.Default.Add,
+        onClick = { close(onCreateChannel) },
+    )
+    MenuRow(
+        title = "管理分组",
+        icon = Icons.Outlined.Folder,
+        trailingText = if (groupCount > 0) "$groupCount 个" else null,
+        onClick = { close(onManageGroups) },
+    )
+    MenuRow(
+        title = "清理已禁用渠道",
+        icon = Icons.Outlined.Delete,
+        danger = true,
+        onClick = { close(onDeleteDisabled) },
+    )
+}
+
+@Composable
+private fun BulkGroupRow(grp: GroupInfo, cur: TriGroupState, memberCount: Int, toggleGroup: () -> Unit) {
+    val colors = AppTheme.colors
+    val bleed = LocalMenuBleed.current
+    val titleText = if (grp.ratio != null) {
+        "${grp.name} · ${formatRatio(grp.ratio)}"
+    } else {
+        grp.name
+    }
+    val stateLabel = when (cur) {
+        TriGroupState.All -> "全部加入"
+        TriGroupState.Some -> "保持原样"
+        TriGroupState.None -> "全部移出"
+    }
+    Row(
+        modifier = Modifier
+            .bleedHorizontally(bleed)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = toggleGroup)
+            .clearAndSetSemantics {
+                contentDescription = "$titleText，已选渠道中有 $memberCount 个在此分组"
+                stateDescription = stateLabel
+                role = Role.Checkbox
+                onClick { toggleGroup(); true }
+            }
+            .padding(horizontal = if (bleed > 0.dp) bleed else 8.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TriStateCheckboxBox(state = cur)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = titleText,
+                color = colors.ink,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = "已选渠道中有 $memberCount 个在此分组",
+                color = colors.ink3,
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
     }
 }

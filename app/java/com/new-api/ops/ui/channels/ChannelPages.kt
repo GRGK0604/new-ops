@@ -38,6 +38,8 @@ internal class ChannelPages(
         reload = { reload(showSkeleton = false) },
     )
     private var countsJob: Job? = null
+    private var groupsJob: Job? = null
+    private var shownModelSearch = false
     private var lastObservedRevision = -1L
     private var initialized = false
 
@@ -75,13 +77,11 @@ internal class ChannelPages(
         if (!site.isLoggedIn || !site.isAdmin) return
         val revChanged = lastObservedRevision >= 0L && lastObservedRevision != revision
         lastObservedRevision = revision
-        if (!initialized) {
-            initialized = true
-            loadGroups()
-            reload(showSkeleton = true)
-        } else if (revChanged) {
-            reload(showSkeleton = false)
-        }
+        if (initialized && !revChanged) return
+        val firstLoad = !initialized
+        initialized = true
+        loadGroups()
+        reload(showSkeleton = firstLoad)
     }
 
     fun refresh() {
@@ -134,6 +134,8 @@ internal class ChannelPages(
         if (!site.isLoggedIn || !site.isAdmin) return
         val snapshot = state.value
         var counts: Map<Int, Int> = emptyMap()
+        var modelSearch = false
+        countsJob?.cancel()
 
         pager.reload(
             query = snapshot.toQuery(),
@@ -142,7 +144,10 @@ internal class ChannelPages(
             hasExistingItems = snapshot.channels.isNotEmpty(),
             updatePaging = { transform -> state.update { it.copy(paging = transform(it.paging)) } },
             fetchPage = { query, page ->
-                val data = fetchPage(page, query)
+                val first = fetchPage(page, query, modelSearch = false)
+                modelSearch = query.keyword.isNotEmpty() && !ID_QUERY_REGEX.matches(query.keyword) &&
+                    first.total == 0L && first.items.isEmpty()
+                val data = if (modelSearch) fetchPage(page, query, modelSearch = true) else first
                 if (data.typeCounts.isNotEmpty()) {
                     counts = parseTypeCounts(data.typeCounts)
                 }
@@ -174,10 +179,11 @@ internal class ChannelPages(
                             projection.input.channels.mapTo(HashSet()) { it.id },
                             loaded.queryChanged,
                         ),
-                        statusCounts = exactCounts ?: st.statusCounts,
+                        statusCounts = exactCounts,
                         typeCounts = if (counts.isNotEmpty() || st.selectedType == null) counts else st.typeCounts,
                     )
                 }
+                shownModelSearch = modelSearch
                 if (exactCounts == null) {
                     refreshStatusCounts(query)
                 } else {
@@ -256,7 +262,8 @@ internal class ChannelPages(
 
     private fun loadGroups() {
         val isRoot = container.siteStore.getSite(siteId)?.user?.isRoot == true
-        scope.launch {
+        groupsJob?.cancel()
+        groupsJob = scope.launch {
             val loaded = runSuspendCatching { apis.groupApi.getGroups(isRoot) }.getOrNull()
             if (loaded != null) {
                 state.update { it.copy(groups = loaded) }
@@ -291,7 +298,12 @@ internal class ChannelPages(
         }
     }
 
-    private suspend fun fetchPage(page: Int, q: ChannelQuery, pageSize: Int = PAGE_SIZE): ChannelPage {
+    private suspend fun fetchPage(
+        page: Int,
+        q: ChannelQuery,
+        pageSize: Int = PAGE_SIZE,
+        modelSearch: Boolean = shownModelSearch,
+    ): ChannelPage {
         if (q.keyword.isNotEmpty()) {
             val idMatch = ID_QUERY_REGEX.matchEntire(q.keyword)
             if (idMatch != null) {
@@ -312,38 +324,19 @@ internal class ChannelPages(
                     ChannelPage()
                 }
             }
-            return searchPage(page, q, pageSize)
+            return apis.channelApi.search(
+                keyword = q.keyword.takeUnless { modelSearch },
+                model = q.keyword.takeIf { modelSearch },
+                page = page,
+                pageSize = pageSize,
+                status = q.status.serverParam,
+                type = q.type,
+                group = q.group,
+                sortBy = q.sort.sortBy,
+                sortOrder = q.sort.sortOrder,
+            )
         }
         return apis.channelApi.list(
-            page = page,
-            pageSize = pageSize,
-            status = q.status.serverParam,
-            type = q.type,
-            group = q.group,
-            sortBy = q.sort.sortBy,
-            sortOrder = q.sort.sortOrder,
-        )
-    }
-
-    /**
-     * The API has separate keyword and model filters, while the app exposes one search field.
-     * Keeping keyword first preserves existing name, URL and key searches; model is the fallback
-     * for a query with no keyword match, so the two server filters are never combined as an AND.
-     */
-    private suspend fun searchPage(page: Int, q: ChannelQuery, pageSize: Int): ChannelPage {
-        val keywordPage = apis.channelApi.search(
-            keyword = q.keyword,
-            page = page,
-            pageSize = pageSize,
-            status = q.status.serverParam,
-            type = q.type,
-            group = q.group,
-            sortBy = q.sort.sortBy,
-            sortOrder = q.sort.sortOrder,
-        )
-        if (keywordPage.total > 0L || keywordPage.items.isNotEmpty()) return keywordPage
-        return apis.channelApi.search(
-            model = q.keyword,
             page = page,
             pageSize = pageSize,
             status = q.status.serverParam,

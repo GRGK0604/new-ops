@@ -67,9 +67,6 @@ fun GeneratedCodesResultScreen(
     modifier: Modifier = Modifier,
     showSnackbarHost: Boolean = true,
 ) {
-    val colors = AppTheme.colors
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     val scrolled by remember(scrollState) { derivedStateOf { scrollState.value > 4 } }
     val active = rememberLastNonNull(result)
@@ -89,41 +86,7 @@ fun GeneratedCodesResultScreen(
         showSnackbarHost = showSnackbarHost,
         bottomBar = if (active != null) {
             {
-                Surface(
-                    color = colors.bg,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.bottomBarWindowInsets()) {
-                        HorizontalDivider(color = colors.line)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            AppSecondaryButton(
-                                text = "完成",
-                                onClick = onDone,
-                                large = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            AppPrimaryButton(
-                                text = "复制全部",
-                                icon = Icons.Outlined.ContentCopy,
-                                onClick = {
-                                    val joined = active.codes.joinToString("\n")
-                                    copyToClipboard(context, "兑换码列表", joined, sensitive = true)
-                                    scope.launch {
-                                        snackbarHostState.showCopiedMessage("已复制 ${active.codes.size} 个兑换码")
-                                    }
-                                },
-                                large = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
+                GeneratedCodeActions(active, snackbarHostState, onDone)
             }
         } else {
             null
@@ -138,65 +101,123 @@ fun GeneratedCodesResultScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(colors.primarySoft),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "已生成 ${active.codes.size} 个兑换码",
-                    color = colors.ink,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    textAlign = TextAlign.Center,
+                GeneratedCodeSummary(active, siteStatus)
+                GeneratedCodeList(active)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeneratedCodeActions(
+    active: GeneratedCodesResult,
+    snackbarHostState: SnackbarHostState,
+    onDone: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val colors = AppTheme.colors
+    Surface(
+        color = colors.bg,
+        tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.bottomBarWindowInsets()) {
+            HorizontalDivider(color = colors.line)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppSecondaryButton(
+                    text = "完成",
+                    onClick = onDone,
+                    large = true,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "每个 ${formatQuota(active.quota, siteStatus)} · 「${active.name}」",
-                    color = colors.ink2,
-                    style = MaterialTheme.typography.bodyMedium.tabular(),
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(20.dp))
-                SelectionContainer {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.bg2)
-                            .padding(14.dp),
-                    ) {
-                        Text(
-                            text = active.codes.joinToString("\n"),
-                            color = colors.ink,
-                            style = MonoTextStyle.copy(
-                                fontSize = 12.5.sp,
-                                lineHeight = 21.sp,
-                            ),
-                        )
-                    }
-                }
-                Text(
-                    text = "每行一个，兑换一次后自动失效。",
-                    color = colors.ink3,
-                    style = FormHintStyle,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 2.dp, top = 6.dp),
+                AppPrimaryButton(
+                    text = "复制全部",
+                    icon = Icons.Outlined.ContentCopy,
+                    onClick = {
+                        val joined = active.codes.joinToString("\n")
+                        copyToClipboard(context, "兑换码列表", joined, sensitive = true)
+                        scope.launch {
+                            snackbarHostState.showCopiedMessage("已复制 ${active.codes.size} 个兑换码")
+                        }
+                    },
+                    large = true,
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
     }
+}
+
+@Composable
+private fun GeneratedCodeSummary(active: GeneratedCodesResult, siteStatus: SiteStatus?) {
+    val colors = AppTheme.colors
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(CircleShape)
+            .background(colors.primarySoft),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Check,
+            contentDescription = null,
+            tint = colors.primary,
+            modifier = Modifier.size(30.dp),
+        )
+    }
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = "已生成 ${active.codes.size} 个兑换码",
+        color = colors.ink,
+        style = MaterialTheme.typography.titleLarge.copy(
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+        ),
+        textAlign = TextAlign.Center,
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = "每个 ${formatQuota(active.quota, siteStatus)} · 「${active.name}」",
+        color = colors.ink2,
+        style = MaterialTheme.typography.bodyMedium.tabular(),
+        textAlign = TextAlign.Center,
+    )
+    Spacer(Modifier.height(20.dp))
+}
+
+@Composable
+private fun GeneratedCodeList(active: GeneratedCodesResult) {
+    val colors = AppTheme.colors
+    SelectionContainer {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.bg2)
+                .padding(14.dp),
+        ) {
+            Text(
+                text = active.codes.joinToString("\n"),
+                color = colors.ink,
+                style = MonoTextStyle.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 21.sp,
+                ),
+            )
+        }
+    }
+    Text(
+        text = "每行一个，兑换一次后自动失效。",
+        color = colors.ink3,
+        style = FormHintStyle,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 2.dp, top = 6.dp),
+    )
 }

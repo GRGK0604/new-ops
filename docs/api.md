@@ -4,6 +4,8 @@
 
 ## 1. 通用约定
 
+- 客户端对标准 POST、PUT、PATCH、DELETE 响应检查 HTTP 成功状态和布尔值 `success:true`。返回值为 Unit 时允许无 `data` 或 `data:null`，也允许 HTTP 204 无响应体。HTTP 200 空响应、空对象或仅有 `error` 不能确认写入。渠道测速、余额等定制 GET 仍按各自的顶层字段解码。
+
 - JSON 写请求发送 `Content-Type: application/json`。通常成功为 HTTP 200 `{"success":true,"message":"","data":…}`，部分成功无 `data` 或 `data:null`。许多业务错误也返回 200，须同时看 HTTP 状态和 `success`。常规错误有 `success:false`, `message:string`，可能带 `code:string`, `message_key:string`, `message_params:object`。`message_key` 是前端翻译键，业务分支优先用稳定的 `code`。定制响应在下文标注。
 - 标准分页查询 `p:int` 从 1 开始，`page_size:int` 默认 10、上限 100，兼容 `ps`、`size`。查询使用 `p`，输出使用 `page`。标准 `data={page:int,page_size:int,total:int,items:array}`，渠道列表另有形状。列表宜将 `null` 数组视为空。
 - 本文查询时间与创建、到期、兑换、测试时间均为 Unix 秒，`response_time` 为毫秒，日志 `use_time` 为秒。`QuotaPerUnit` 默认 500000，`USD=quota/quota_per_unit`。以 `/api/status` 为准，`quota_display_type` 为 `USD`、`CNY`、`CUSTOM`、`TOKENS`。`CNY` 再乘 `usd_exchange_rate`，`CUSTOM` 再乘 `custom_currency_exchange_rate` 并用 `custom_currency_symbol`，`TOKENS` 直接显示原始额度。

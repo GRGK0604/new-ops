@@ -17,6 +17,7 @@ import com.newapi.ops.util.formatPriceNumber
 import com.newapi.ops.util.modelRatioToUsdPerMillion
 import com.newapi.ops.util.runSuspendCatching
 import com.newapi.ops.util.shortenServerMessage
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,7 +30,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import java.util.Locale
 
 enum class PricingFilter(val label: String) {
     All("全部"),
@@ -76,6 +76,7 @@ data class ModelPricingState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val editSheet: SheetSubmitState = SheetSubmitState(),
+    val pricingDraft: PricingDraft? = null,
     val error: String? = null,
     val enabledModels: Set<String> = emptySet(),
     /** 无法解析的价格选项键。非空时禁止保存，避免用空表覆盖服务端配置。 */
@@ -260,11 +261,7 @@ class ModelPricingViewModel(
                     throw ApiException(corruptPricingMessage(latest.corruptKeys))
                 }
                 val next = mergeModelPricing(latest, name, perCall, modelRatio, completionRatio, modelPrice)
-                val writes = PricingKeys.ALL
-                    .filter { key -> next.mapFor(key) != latest.mapFor(key) }
-                    .map { key ->
-                        key to json.encodeToString<Map<String, Double>>(next.mapFor(key).toSortedMap().toMap())
-                    }
+                val writes = PricingKeys.writes(json, latest, next, perCall)
                 apis.optionApi.updateOptionsInOrder(writes)
                 // 服务端已经改过：此刻之前发出的读全部作废。
                 beginWrite()
@@ -300,8 +297,10 @@ class ModelPricingViewModel(
         }
     }
 
-    fun clearEditError() {
-        _state.update { it.copy(editSheet = it.editSheet.clearedError()) }
+    fun setPricingDraft(draft: PricingDraft?) {
+        _state.update {
+            if (it.editSheet.isSubmitting) it else it.copy(pricingDraft = draft, editSheet = it.editSheet.clearedError())
+        }
     }
 
     private fun buildItems(

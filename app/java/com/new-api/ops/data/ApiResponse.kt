@@ -116,6 +116,11 @@ internal fun <T> Json.parseApiResponse(
         )
     }
 
+    val requiresSuccess = deserializer.descriptor.serialName == "kotlin.Unit" ||
+        when (res.request.method) {
+            "POST", "PUT", "PATCH", "DELETE" -> true
+            else -> false
+        }
     val rawBody = res.body?.string().orEmpty()
 
     if (rawBody.isBlank()) {
@@ -123,6 +128,9 @@ internal fun <T> Json.parseApiResponse(
             return Result.failure(
                 ApiException(httpStatusMessage(httpStatus), null, httpStatus),
             )
+        }
+        if (requiresSuccess && httpStatus != 204) {
+            return Result.failure(ApiException("服务器未确认写入结果，请刷新核对", httpStatus = httpStatus))
         }
         return decodeData(null, deserializer, headers, httpStatus)
     }
@@ -153,6 +161,12 @@ internal fun <T> Json.parseApiResponse(
         val errMsg = knownErrorCodeMessage(code)
             ?: message.ifBlank { httpStatusMessage(httpStatus) }
         return Result.failure(ApiException(errMsg, code, httpStatus, errorMessage = nestedErrorMessage(rootObj)))
+    }
+
+    if (requiresSuccess && rootObj["success"] != JsonPrimitive(true)) {
+        val nested = nestedErrorMessage(rootObj)
+        val reason = knownErrorCodeMessage(code) ?: message.ifBlank { nested ?: "服务器未确认写入结果，请刷新核对" }
+        return Result.failure(ApiException(reason, code, httpStatus, errorMessage = nested))
     }
 
     val dataElement: JsonElement? = if ("data" in rootObj) rootObj["data"] else rootObj

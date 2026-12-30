@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -72,21 +73,6 @@ fun ToggleRow(
 ) {
     val colors = AppTheme.colors
     val bleed = LocalMenuBleed.current
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) colors.primary else colors.lineStrong,
-        animationSpec = Motion.standardTween(Motion.Medium),
-        label = "tg_track",
-    )
-    val thumbColor by animateColorAsState(
-        targetValue = if (checked) colors.onPrimary else colors.bg,
-        animationSpec = Motion.standardTween(Motion.Medium),
-        label = "tg_thumb",
-    )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 21.dp else 3.dp,
-        animationSpec = Motion.enterTween(Motion.Medium),
-        label = "tg_offset",
-    )
     val description = remember(title, subtitle) {
         if (!subtitle.isNullOrBlank()) "$title，$subtitle" else title
     }
@@ -122,31 +108,7 @@ fun ToggleRow(
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .width(44.dp)
-                .height(26.dp)
-                .drawBehind {
-                    val corner = size.height / 2f
-                    drawRoundRect(
-                        color = trackColor,
-                        cornerRadius = CornerRadius(corner, corner),
-                    )
-                    val radius = 10.dp.toPx()
-                    val cx = thumbOffset.toPx() + radius
-                    val cy = size.height / 2f
-                    drawCircle(
-                        color = Color.Black.copy(alpha = 0.20f),
-                        radius = radius,
-                        center = Offset(cx, cy + 0.75.dp.toPx()),
-                    )
-                    drawCircle(
-                        color = thumbColor,
-                        radius = radius,
-                        center = Offset(cx, cy),
-                    )
-                },
-        )
+        ToggleIndicator(checked)
     }
 }
 
@@ -155,14 +117,21 @@ fun Stepper(
     value: Int,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    minValue: Int = 0,
-    maxValue: Int = Int.MAX_VALUE,
-    step: Int = 1,
-    formatValue: (Int) -> String = { it.toString() },
+    minValue: Int,
+    maxValue: Int,
+) = Stepper(value.toLong(), { onValueChange(it.toInt()) }, modifier, minValue.toLong(), maxValue.toLong())
+
+@Composable
+fun Stepper(
+    value: Long,
+    onValueChange: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    minValue: Long,
+    maxValue: Long,
 ) {
     val colors = AppTheme.colors
-    val canDecrease = value - step >= minValue
-    val canIncrease = value + step <= maxValue
+    val canDecrease = value > minValue
+    val canIncrease = value < maxValue
 
     Row(
         modifier = modifier
@@ -171,33 +140,9 @@ fun Stepper(
             .background(colors.bg2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable(enabled = canDecrease) {
-                    onValueChange((value - step).coerceAtLeast(minValue))
-                }
-                .clearAndSetSemantics {
-                    contentDescription = "减少"
-                    role = Role.Button
-                    if (canDecrease) {
-                        onClick { onValueChange((value - step).coerceAtLeast(minValue)); true }
-                    } else {
-                        disabled()
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Default.Remove,
-                contentDescription = null,
-                tint = if (canDecrease) colors.ink2 else colors.ink3.copy(alpha = 0.4f),
-                modifier = Modifier.size(22.dp),
-            )
-        }
+        StepperButton(Icons.Default.Remove, "减少", canDecrease) { onValueChange(value - 1) }
         Text(
-            text = formatValue(value),
+            text = value.toString(),
             color = colors.ink,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.titleSmall.tabular().copy(
@@ -206,31 +151,7 @@ fun Stepper(
             ),
             modifier = Modifier.weight(1f),
         )
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable(enabled = canIncrease) {
-                    onValueChange((value + step).coerceAtMost(maxValue))
-                }
-                .clearAndSetSemantics {
-                    contentDescription = "增加"
-                    role = Role.Button
-                    if (canIncrease) {
-                        onClick { onValueChange((value + step).coerceAtMost(maxValue)); true }
-                    } else {
-                        disabled()
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = null,
-                tint = if (canIncrease) colors.ink2 else colors.ink3.copy(alpha = 0.4f),
-                modifier = Modifier.size(22.dp),
-            )
-        }
+        StepperButton(Icons.Default.Add, "增加", canIncrease) { onValueChange(value + 1) }
     }
 }
 
@@ -308,5 +229,78 @@ fun SelectableChip(
                 style = ChipCountTabularStyle,
             )
         }
+    }
+}
+
+@Composable
+private fun ToggleIndicator(checked: Boolean) {
+    val colors = AppTheme.colors
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) colors.primary else colors.lineStrong,
+        animationSpec = Motion.standardTween(Motion.Medium),
+        label = "tg_track",
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) colors.onPrimary else colors.bg,
+        animationSpec = Motion.standardTween(Motion.Medium),
+        label = "tg_thumb",
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 21.dp else 3.dp,
+        animationSpec = Motion.enterTween(Motion.Medium),
+        label = "tg_offset",
+    )
+    Box(
+        modifier = Modifier
+            .width(44.dp)
+            .height(26.dp)
+            .drawBehind {
+                val corner = size.height / 2f
+                drawRoundRect(
+                    color = trackColor,
+                    cornerRadius = CornerRadius(corner, corner),
+                )
+                val radius = 10.dp.toPx()
+                val cx = thumbOffset.toPx() + radius
+                val cy = size.height / 2f
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.20f),
+                    radius = radius,
+                    center = Offset(cx, cy + 0.75.dp.toPx()),
+                )
+                drawCircle(
+                    color = thumbColor,
+                    radius = radius,
+                    center = Offset(cx, cy),
+                )
+            },
+    )
+}
+
+@Composable
+private fun StepperButton(icon: ImageVector, label: String, enabled: Boolean, onStep: () -> Unit) {
+    val colors = AppTheme.colors
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onStep)
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+                if (enabled) {
+                    onClick { onStep(); true }
+                } else {
+                    disabled()
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (enabled) colors.ink2 else colors.ink3.copy(alpha = 0.4f),
+            modifier = Modifier.size(22.dp),
+        )
     }
 }

@@ -27,6 +27,7 @@ data class SystemSettingsState(
     val options: Map<String, String> = emptyMap(),
     val savingKeys: Set<String> = emptySet(),
     val sheet: SheetSubmitState = SheetSubmitState(),
+    val settingsDraft: SettingsDraft? = null,
     val message: UiMessage? = null,
 ) {
     fun boolOf(key: String, default: Boolean = false): Boolean =
@@ -243,8 +244,10 @@ class SystemSettingsViewModel(
         }
     }
 
-    fun clearSheetError() {
-        _state.update { it.copy(sheet = it.sheet.clearedError()) }
+    fun setSettingsDraft(draft: SettingsDraft?) {
+        _state.update {
+            if (it.sheet.isSubmitting) it else it.copy(settingsDraft = draft, sheet = it.sheet.clearedError())
+        }
     }
 
     private fun revertOption(key: String, prevRaw: String?) {

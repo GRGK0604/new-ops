@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -73,7 +72,6 @@ fun FloatingBarScreen(
     snackbarHost: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable (topContentPadding: Dp) -> Unit,
 ) {
-    val colors = AppTheme.colors
     val density = LocalDensity.current
     val hazeState = rememberHazeState()
     val gestureState = rememberTopBarGestureState()
@@ -97,15 +95,7 @@ fun FloatingBarScreen(
             .fillMaxSize()
             .clipToBounds(),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.bg)
-                .hazeSource(state = hazeState)
-                .then(if (collapsible) Modifier.observeTopBarDrags(gestureState) else Modifier),
-        ) {
-            content(statusBarHeight + bar.padding)
-        }
+        FloatingBarContent(hazeState, collapsible, gestureState, statusBarHeight + bar.padding, content)
         if (statusBarHeight > 0.dp) StatusBarBackdrop(isSelecting, displayCompact, hazeState)
         FloatingTopBar(
             title = title,
@@ -243,5 +233,25 @@ private fun BoxScope.ScreenActions(
         Box(modifier = Modifier.align(Alignment.BottomCenter)) {
             snackbarHost()
         }
+    }
+}
+
+@Composable
+private fun FloatingBarContent(
+    hazeState: HazeState,
+    collapsible: Boolean,
+    gestureState: TopBarGestureState,
+    topPadding: Dp,
+    content: @Composable (Dp) -> Unit,
+) {
+    val colors = AppTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .hazeSource(state = hazeState)
+            .then(if (collapsible) Modifier.observeTopBarDrags(gestureState) else Modifier),
+    ) {
+        content(topPadding)
     }
 }

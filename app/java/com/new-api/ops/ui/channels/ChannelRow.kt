@@ -4,8 +4,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,16 +34,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.newapi.ops.ui.components.StatusSelectSlot
 import com.newapi.ops.ui.components.flashBackground
 import com.newapi.ops.ui.components.rememberLastNonNull
+import com.newapi.ops.ui.theme.AppColors
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.Motion
 import com.newapi.ops.ui.theme.RowIdStyle
@@ -133,42 +135,7 @@ internal fun ChannelRow(
                 .clearAndSetSemantics {},
         )
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clearAndSetSemantics {},
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = item.displayName,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .alignByBaseline(),
-                )
-                Text(
-                    text = item.idText,
-                    color = colors.ink3,
-                    maxLines = 1,
-                    style = RowIdStyle,
-                    modifier = Modifier.alignByBaseline(),
-                )
-            }
-
-            Text(
-                text = item.subtitleText,
-                color = colors.ink3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
+        ChannelDescription(item)
 
         LatencyTestButton(
             item = item,
@@ -198,18 +165,7 @@ private fun LatencyTestButton(
         animationSpec = Motion.standardTween(Motion.Medium),
         label = "ch_test_chrome",
     )
-    val cell = LatencyCell(
-        isTesting = item.isTesting,
-        // 没测过时按钮直接写动作「测速」；多选时它只是信息，回到「未测速」。
-        text = if (item.isUntested && !isSelecting) "测速" else item.latencyText,
-        color = when {
-            item.isTesting -> colors.ink3
-            item.isFailed -> colors.crit
-            item.isUntested -> colors.ink2
-            else -> latencyColor(item.latencyLevel)
-        },
-        dim = item.isTesting || item.isUntested,
-    )
+    val cell = latencyCell(item, colors, isSelecting)
     val description = when {
         item.isTesting -> "正在测速"
         item.isFailed -> "测速，上次失败"
@@ -253,48 +209,7 @@ private fun LatencyTestButton(
                 .padding(start = 8.dp, end = 10.dp),
             contentAlignment = Alignment.CenterEnd,
         ) {
-            // 测速中 ↔ 结果：旧的 t1 淡出、新的 t2 淡入。只在这一行的状态或数值变化时播放。
-            AnimatedContent(
-                targetState = cell,
-                transitionSpec = { Motion.contentSwap() },
-                contentAlignment = Alignment.CenterEnd,
-                label = "ch_latency",
-            ) { shown ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .graphicsLayer { alpha = if (shown.isTesting) 1f else chrome },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (shown.isTesting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
-                                strokeWidth = 1.8.dp,
-                                color = colors.ink3,
-                                trackColor = Color.Transparent,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = colors.ink3,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text = shown.text,
-                        color = shown.color,
-                        maxLines = 1,
-                        textAlign = TextAlign.End,
-                        style = if (shown.dim) LatencyValueDimStyle else LatencyValueStyle,
-                    )
-                }
-            }
+            LatencyResult(cell, chrome)
         }
     }
 }
@@ -309,3 +224,107 @@ private data class LatencyCell(
     val color: Color,
     val dim: Boolean,
 )
+
+@Composable
+private fun RowScope.ChannelDescription(item: ChannelListItem) {
+    val colors = AppTheme.colors
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .clearAndSetSemantics {},
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = item.displayName,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .alignByBaseline(),
+            )
+            Text(
+                text = item.idText,
+                color = colors.ink3,
+                maxLines = 1,
+                style = RowIdStyle,
+                modifier = Modifier.alignByBaseline(),
+            )
+        }
+
+        Text(
+            text = item.subtitleText,
+            color = colors.ink3,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun LatencyResult(cell: LatencyCell, chrome: Float) {
+    val colors = AppTheme.colors
+    // 测速中 ↔ 结果：旧的 t1 淡出、新的 t2 淡入。只在这一行的状态或数值变化时播放。
+    AnimatedContent(
+        targetState = cell,
+        transitionSpec = { Motion.contentSwap() },
+        contentAlignment = Alignment.CenterEnd,
+        label = "ch_latency",
+    ) { shown ->
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer { alpha = if (shown.isTesting) 1f else chrome },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (shown.isTesting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.8.dp,
+                        color = colors.ink3,
+                        trackColor = Color.Transparent,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = null,
+                        tint = colors.ink3,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+            Text(
+                text = shown.text,
+                color = shown.color,
+                maxLines = 1,
+                textAlign = TextAlign.End,
+                style = if (shown.dim) LatencyValueDimStyle else LatencyValueStyle,
+            )
+        }
+    }
+}
+
+@Composable
+private fun latencyCell(item: ChannelListItem, colors: AppColors, isSelecting: Boolean): LatencyCell {
+    return LatencyCell(
+        isTesting = item.isTesting,
+        // 没测过时按钮直接写动作「测速」；多选时它只是信息，回到「未测速」。
+        text = if (item.isUntested && !isSelecting) "测速" else item.latencyText,
+        color = when {
+            item.isTesting -> colors.ink3
+            item.isFailed -> colors.crit
+            item.isUntested -> colors.ink2
+            else -> latencyColor(item.latencyLevel)
+        },
+        dim = item.isTesting || item.isUntested,
+    )
+}

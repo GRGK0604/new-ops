@@ -31,10 +31,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,7 +98,6 @@ class AppSheetScope internal constructor(
     // 不直接实现 ColumnScope：它带 @LayoutScopeMarker，会让嵌套 Row / Column 里无法隐式调用 close()。
     fun Modifier.weight(weight: Float, fill: Boolean = true): Modifier = with(column) { weight(weight, fill) }
 
-
     /**
      * 先播放下滑，收到底再移出组合并执行 [after]。正在收起时再调用，[after] 接在这次收起之后；
      * 收起被手指拖住打断时弹层留下，挂着的 [after] 作废，之后可以再次关闭。
@@ -115,29 +114,19 @@ class AppSheetScope internal constructor(
     fun Modifier.expandSheetOnFocus(): Modifier = onFocusChanged { if (it.hasFocus) controller.expandForInput() }
 }
 
-/**
- * 把弹层接到宿主 ViewModel 的 [SheetSubmitState] 上：弹层出现时清掉上一次遗留的错误（[onClearError]）；
- * 之后 `closeSeq` 每递增一次（提交成功）就收起弹层，收完再执行 [afterClose]。
- */
+/** 保留本次打开时的成功序号。旋转重建时不能清掉失败提示，也不能漏掉在途提交的成功信号。 */
 @Composable
-fun AppSheetScope.SubmitStateEffect(
-    state: SheetSubmitState,
-    onClearError: () -> Unit,
-    afterClose: () -> Unit = {},
-) {
-    val openedAt = remember { state.closeSeq }
-    LaunchedEffect(Unit) {
-        if (!state.isSubmitting) onClearError()
-    }
-    val currentAfter by rememberUpdatedState(afterClose)
+fun AppSheetScope.SubmitStateEffect(state: SheetSubmitState) {
+    val openedAt = rememberSaveable { state.closeSeq }
     LaunchedEffect(state.closeSeq) {
-        if (state.closeSeq != openedAt) close { currentAfter() }
+        if (state.closeSeq != openedAt) close()
     }
 }
 
 /**
  * 原型 `.sheet`：顶部抓手 + 标题固定，下面是内容区；最高 `窗口高度 - 64dp`。
  * [tall] 对应 `.sheet.tall`：固定为最高高度，内容区可用 `Modifier.weight(1f)` 填满剩余空间。
+ * 表单提交时传入 `dismissEnabled = false`，阻止返回、遮罩点击和下拉提前收起弹层。
  * [expandable]：全屏选择器。以半屏打开（高为窗口一半，底边贴住屏幕底，列表能滚到最后一项）；
  * 半屏时在列表上滑动只滚列表，展开为全屏只有两个入口：向上拖顶部栏（抓手 + 标题），或点挂了
  * [AppSheetScope.expandSheetOnFocus] 的搜索框。全屏铺满到屏幕顶（内容避开状态栏），键盘弹起时内容在键盘上方，
@@ -157,22 +146,11 @@ fun AppBottomSheet(
     subtitle: String? = null,
     tall: Boolean = false,
     expandable: Boolean = false,
+    dismissEnabled: Boolean = true,
     content: @Composable AppSheetScope.() -> Unit,
 ) {
     val colors = AppTheme.colors
-    val scope = rememberCoroutineScope()
-    val currentOnDismiss = rememberUpdatedState(onDismissRequest)
-    val controller = remember { AppSheetController(scope, expandable, currentOnDismiss) }
-    val density = LocalDensity.current
-    SideEffect {
-        controller.thresholds = with(density) {
-            SheetSettleThresholds(
-                positional = SheetPositionalThreshold.toPx(),
-                velocity = SheetVelocityThreshold.toPx(),
-                dismissVelocity = SheetDismissVelocity.toPx(),
-            )
-        }
-    }
+    val controller = rememberSheetController(expandable, dismissEnabled, onDismissRequest)
 
     Dialog(
         onDismissRequest = { controller.dismiss() },
@@ -247,7 +225,9 @@ private fun rememberSheetBackProgress(controller: AppSheetController): () -> Flo
     PredictiveBackHandler { events ->
         try {
             events.collect { event ->
-                if (!controller.isClosing) backProgress.snapTo(EaseEmphasized.transform(event.progress))
+                if (controller.dismissEnabled && !controller.isClosing) {
+                    backProgress.snapTo(EaseEmphasized.transform(event.progress))
+                }
             }
             controller.dismiss()
             scope.launch { backProgress.animateTo(0f, Motion.moveTween()) }
@@ -287,6 +267,7 @@ private fun SheetScrim(controller: AppSheetController, color: Color) {
             .drawBehind { drawRect(color = color, alpha = controller.scrimFraction()) }
             .onBlankTap { if (!controller.isClosing) controller.dismiss() }
             .semantics {
+                if (!controller.dismissEnabled) return@semantics
                 contentDescription = "关闭"
                 onClick {
                     controller.dismiss()
@@ -439,6 +420,7 @@ private fun SheetHeader(controller: AppSheetController, title: String?, subtitle
                 onDragStopped = { velocity -> controller.onDragStopped(velocity) },
             )
             .semantics {
+                if (!controller.dismissEnabled) return@semantics
                 dismiss {
                     controller.dismiss()
                     true
@@ -475,4 +457,27 @@ private fun SheetHeader(controller: AppSheetController, title: String?, subtitle
             }
         }
     }
+}
+
+@Composable
+private fun rememberSheetController(
+    expandable: Boolean,
+    dismissEnabled: Boolean,
+    onDismissRequest: () -> Unit,
+): AppSheetController {
+    val scope = rememberCoroutineScope()
+    val currentOnDismiss = rememberUpdatedState(onDismissRequest)
+    val controller = remember { AppSheetController(scope, expandable, currentOnDismiss) }
+    val density = LocalDensity.current
+    SideEffect {
+        controller.updateDismissEnabled(dismissEnabled)
+        controller.thresholds = with(density) {
+            SheetSettleThresholds(
+                positional = SheetPositionalThreshold.toPx(),
+                velocity = SheetVelocityThreshold.toPx(),
+                dismissVelocity = SheetDismissVelocity.toPx(),
+            )
+        }
+    }
+    return controller
 }

@@ -85,21 +85,7 @@ private fun RequestSection(
             locked = settingLocked && settingsLocked,
         ),
     ) {
-        FormTextField(
-            value = setting.systemPrompt,
-            onValueChange = { v -> update { it.updateSetting { s -> s.copy(systemPrompt = v) } } },
-            label = "系统提示词",
-            placeholder = "这个渠道默认带上的系统提示词",
-            enabled = settingEditable,
-            singleLine = false,
-        )
-        ToggleRow(
-            title = "拼接用户的系统提示词",
-            subtitle = "用户也带了系统提示词时两者拼在一起；关闭时以渠道的为准",
-            checked = setting.systemPromptOverride,
-            onCheckedChange = { on -> update { it.updateSetting { s -> s.copy(systemPromptOverride = on) } } },
-            enabled = settingEditable,
-        )
+        SystemPromptFields(state, settingEditable, update)
         ToggleRow(
             title = "思维到内容",
             subtitle = "把 reasoning_content 转成 content 里的 <think> 标签",
@@ -450,4 +436,24 @@ private fun PassthroughToggle(
 ) {
     if (!visible) return
     ToggleRow(title = title, subtitle = subtitle, checked = checked, onCheckedChange = onChange, enabled = enabled)
+}
+
+@Composable
+private fun SystemPromptFields(state: ChannelFormState, settingEditable: Boolean, update: ExtendedUpdate) {
+    val setting = state.extended.setting
+    FormTextField(
+        value = setting.systemPrompt,
+        onValueChange = { v -> update { it.updateSetting { s -> s.copy(systemPrompt = v) } } },
+        label = "系统提示词",
+        placeholder = "这个渠道默认带上的系统提示词",
+        enabled = settingEditable,
+        singleLine = false,
+    )
+    ToggleRow(
+        title = "拼接用户的系统提示词",
+        subtitle = "用户也带了系统提示词时两者拼在一起；关闭时以渠道的为准",
+        checked = setting.systemPromptOverride,
+        onCheckedChange = { on -> update { it.updateSetting { s -> s.copy(systemPromptOverride = on) } } },
+        enabled = settingEditable,
+    )
 }

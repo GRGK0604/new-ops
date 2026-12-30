@@ -1,9 +1,5 @@
 package com.newapi.ops.ui.admin.users
 
-import com.newapi.ops.ui.components.LocalListEnter
-import com.newapi.ops.ui.components.SkeletonDetail
-import com.newapi.ops.ui.components.SubPageScaffold
-import com.newapi.ops.ui.components.staggerIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -11,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -19,7 +16,6 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PowerSettingsNew
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,24 +30,30 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
+import com.newapi.ops.data.model.AdminUser
+import com.newapi.ops.data.model.SiteStatus
 import com.newapi.ops.ui.common.StatusLevel
 import com.newapi.ops.ui.components.ConfirmDialog
 import com.newapi.ops.ui.components.DetailButtonRow
 import com.newapi.ops.ui.components.DetailHeader
 import com.newapi.ops.ui.components.DetailKeyValueList
 import com.newapi.ops.ui.components.DetailMenu
+import com.newapi.ops.ui.components.ListEnterAnimation
+import com.newapi.ops.ui.components.LocalListEnter
 import com.newapi.ops.ui.components.MenuRow
 import com.newapi.ops.ui.components.MessageEffect
 import com.newapi.ops.ui.components.PillButton
 import com.newapi.ops.ui.components.RefreshableContent
 import com.newapi.ops.ui.components.SecurityVerifySheet
+import com.newapi.ops.ui.components.SkeletonDetail
+import com.newapi.ops.ui.components.SubPageScaffold
 import com.newapi.ops.ui.components.rememberIsScrolled
+import com.newapi.ops.ui.components.staggerIn
 import com.newapi.ops.util.formatDateTime
 import com.newapi.ops.util.formatNumber
 import com.newapi.ops.util.formatQuota
 import com.newapi.ops.util.formatRelativeTime
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UserDetailScreen(
     container: AppContainer,
@@ -72,12 +74,10 @@ fun UserDetailScreen(
 
     val listState = rememberLazyListState()
     val scrolled = listState.rememberIsScrolled()
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val siteStatus = statuses[session.siteId]
     val me = currentSite?.user
 
     var confirmAction by rememberSaveable { mutableStateOf<String?>(null) }
-    val securityVerify by viewModel.securityVerify.collectAsStateWithLifecycle()
 
     MessageEffect(uiState.message, snackbarHostState, viewModel::clearMessage)
 
@@ -109,123 +109,189 @@ fun UserDetailScreen(
             modifier = Modifier.padding(innerPadding),
             skeleton = { exit -> SkeletonDetail(modifier = Modifier.padding(horizontal = 16.dp), rows = 8, exit = exit) },
         ) {
-            val enter = LocalListEnter.current
             if (user != null) {
-                val rows = remember(user, siteStatus) {
-                    buildList {
-                        add("当前余额" to formatQuota(user.quota, siteStatus))
-                        add("累计消耗" to formatQuota(user.usedQuota, siteStatus))
-                        add("请求次数" to formatNumber(user.requestCount))
-                        add("分组" to user.group.ifBlank { "default" })
-                        add("用户名" to "@${user.username}")
-                        if (user.email.isNotBlank()) add("邮箱" to user.email)
-                        add("注册时间" to if (user.createdAt > 0L) formatDateTime(user.createdAt, includeYear = true) else "—")
-                        add("最近登录" to if (user.lastLoginAt > 0L) formatRelativeTime(user.lastLoginAt) else "从未")
-                        if (!user.remark.isNullOrBlank()) add("备注" to user.remark)
-                    }
-                }
-                val status = remember(user) {
-                    "${if (user.isDisabled) "已禁用" else "正常"} · #${user.id} · ${user.roleLabel} · ${user.group.ifBlank { "default" }} 分组"
-                }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp + navBarBottom),
-                ) {
-                        item(key = "head", contentType = "head") {
-                            DetailHeader(
-                                modifier = Modifier.staggerIn(enter, 0),
-                                title = user.effectiveName,
-                                status = status,
-                                level = if (user.isDisabled) StatusLevel.Off else StatusLevel.Good,
-                            )
-                        }
-
-                        if (canManage) {
-                            item(key = "primary_actions", contentType = "actions") {
-                                DetailButtonRow(modifier = Modifier.staggerIn(enter, 1)) {
-                                    PillButton(
-                                        text = "调整额度",
-                                        icon = Icons.Outlined.AccountBalanceWallet,
-                                        primary = true,
-                                        enabled = !uiState.isBusy,
-                                        onClick = viewModel::openAdjustQuotaSheet,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    PillButton(
-                                        text = "修改分组",
-                                        icon = Icons.Outlined.Folder,
-                                        enabled = !uiState.isBusy,
-                                        onClick = viewModel::openChangeGroupSheet,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        }
-
-                        item(key = "stats_card", contentType = "kv") {
-                            DetailKeyValueList(rows = rows, modifier = Modifier.staggerIn(enter, 2).padding(bottom = 28.dp))
-                        }
-
-                        if (canManage) {
-                            item(key = "manage_menu", contentType = "menu") {
-                                DetailMenu(modifier = Modifier.staggerIn(enter, 3)) {
-                                    MenuRow(
-                                        title = "编辑资料与密码",
-                                        subtitle = "修改显示名称、备注或重置登录密码",
-                                        icon = Icons.Outlined.Edit,
-                                        showChevron = true,
-                                        onClick = viewModel::openEditProfileSheet,
-                                    )
-                                    if (!user.isRoot && !isSelf) {
-                                        MenuRow(
-                                            title = if (user.isDisabled) "启用用户" else "禁用用户",
-                                            subtitle = if (user.isDisabled) "恢复登录与接口调用权限" else "禁用后无法登录，名下令牌停止工作",
-                                            icon = Icons.Outlined.PowerSettingsNew,
-                                            danger = !user.isDisabled,
-                                            onClick = {
-                                                if (user.isDisabled) {
-                                                    viewModel.requestVerify(
-                                                        UserVerifyRequest.Manage(
-                                                            action = "enable",
-                                                            title = "启用用户验证",
-                                                            subtitle = "启用「${user.username}」需要安全验证",
-                                                        ),
-                                                    )
-                                                } else {
-                                                    confirmAction = "disable"
-                                                }
-                                            },
-                                        )
-                                    }
-                                    if (me?.isRoot == true && !user.isRoot && !isSelf) {
-                                        val isTargetAdmin = user.isAdmin
-                                        MenuRow(
-                                            title = if (isTargetAdmin) "取消管理员" else "设为管理员",
-                                            subtitle = if (isTargetAdmin) "降级为普通用户并清除管理权限" else "授予站点管理权限",
-                                            icon = Icons.Outlined.AdminPanelSettings,
-                                            onClick = {
-                                                confirmAction = if (isTargetAdmin) "demote" else "promote"
-                                            },
-                                        )
-                                    }
-                                    if (!user.isRoot && !isSelf) {
-                                        MenuRow(
-                                            title = "删除用户",
-                                            subtitle = "删除账号并失效其全部令牌",
-                                            icon = Icons.Outlined.Delete,
-                                            danger = true,
-                                            onClick = { confirmAction = "delete" },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                UserDetailList(
+                    user, uiState, viewModel, listState, siteStatus, canManage, isSelf, me?.isRoot == true,
+                ) { confirmAction = it }
             }
         }
     }
 
+    UserDetailSheets(uiState, viewModel, siteStatus)
+
+    UserActionConfirmation(user, viewModel, confirmAction) { confirmAction = null }
+}
+
+private class ConfirmSpec(
+    val title: String,
+    val message: String,
+    val confirmText: String,
+    val danger: Boolean,
+)
+
+@Composable
+private fun UserManagementActions(
+    user: AdminUser,
+    viewModel: UserDetailViewModel,
+    isSelf: Boolean,
+    isRoot: Boolean,
+    onConfirm: (String) -> Unit,
+) {
+    MenuRow(
+        title = "编辑资料与密码",
+        subtitle = "修改显示名称、备注或重置登录密码",
+        icon = Icons.Outlined.Edit,
+        showChevron = true,
+        onClick = viewModel::openEditProfileSheet,
+    )
+    if (!user.isRoot && !isSelf) {
+        MenuRow(
+            title = if (user.isDisabled) "启用用户" else "禁用用户",
+            subtitle = if (user.isDisabled) "恢复登录与接口调用权限" else "禁用后无法登录，名下令牌停止工作",
+            icon = Icons.Outlined.PowerSettingsNew,
+            danger = !user.isDisabled,
+            onClick = {
+                if (user.isDisabled) {
+                    viewModel.requestVerify(
+                        UserVerifyRequest.Manage(
+                            action = "enable",
+                            title = "启用用户验证",
+                            subtitle = "启用「${user.username}」需要安全验证",
+                        ),
+                    )
+                } else {
+                    onConfirm("disable")
+                }
+            },
+        )
+    }
+    if (isRoot && !user.isRoot && !isSelf) {
+        val isTargetAdmin = user.isAdmin
+        MenuRow(
+            title = if (isTargetAdmin) "取消管理员" else "设为管理员",
+            subtitle = if (isTargetAdmin) "降级为普通用户并清除管理权限" else "授予站点管理权限",
+            icon = Icons.Outlined.AdminPanelSettings,
+            onClick = {
+                onConfirm(if (isTargetAdmin) "demote" else "promote")
+            },
+        )
+    }
+    if (!user.isRoot && !isSelf) {
+        MenuRow(
+            title = "删除用户",
+            subtitle = "删除账号并失效其全部令牌",
+            icon = Icons.Outlined.Delete,
+            danger = true,
+            onClick = { onConfirm("delete") },
+        )
+    }
+}
+
+@Composable
+private fun UserQuickActions(
+    uiState: UserDetailState,
+    viewModel: UserDetailViewModel,
+    enter: ListEnterAnimation?,
+) {
+    DetailButtonRow(modifier = Modifier.staggerIn(enter, 1)) {
+        PillButton(
+            text = "调整额度",
+            icon = Icons.Outlined.AccountBalanceWallet,
+            primary = true,
+            enabled = !uiState.isBusy,
+            onClick = viewModel::openAdjustQuotaSheet,
+            modifier = Modifier.weight(1f),
+        )
+        PillButton(
+            text = "修改分组",
+            icon = Icons.Outlined.Folder,
+            enabled = !uiState.isBusy,
+            onClick = viewModel::openChangeGroupSheet,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun UserDetailList(
+    user: AdminUser,
+    uiState: UserDetailState,
+    viewModel: UserDetailViewModel,
+    listState: LazyListState,
+    siteStatus: SiteStatus?,
+    canManage: Boolean,
+    isSelf: Boolean,
+    isRoot: Boolean,
+    onConfirm: (String) -> Unit,
+) {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val enter = LocalListEnter.current
+    val rows = remember(user, siteStatus) {
+        buildList {
+            add("当前余额" to formatQuota(user.quota, siteStatus))
+            add("累计消耗" to formatQuota(user.usedQuota, siteStatus))
+            add("请求次数" to formatNumber(user.requestCount))
+            add("分组" to user.group.ifBlank { "default" })
+            add("用户名" to "@${user.username}")
+            if (user.email.isNotBlank()) add("邮箱" to user.email)
+            add("注册时间" to if (user.createdAt > 0L) formatDateTime(user.createdAt, includeYear = true) else "—")
+            add("最近登录" to if (user.lastLoginAt > 0L) formatRelativeTime(user.lastLoginAt) else "从未")
+            if (!user.remark.isNullOrBlank()) add("备注" to user.remark)
+        }
+    }
+    val status = remember(user) {
+        "${if (user.isDisabled) "已禁用" else "正常"} · #${user.id} · ${user.roleLabel} · ${user.group.ifBlank { "default" }} 分组"
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp + navBarBottom),
+    ) {
+        item(key = "head", contentType = "head") {
+            DetailHeader(
+                modifier = Modifier.staggerIn(enter, 0),
+                title = user.effectiveName,
+                status = status,
+                level = if (user.isDisabled) StatusLevel.Off else StatusLevel.Good,
+            )
+        }
+
+        if (canManage) {
+            item(key = "primary_actions", contentType = "actions") {
+                UserQuickActions(uiState, viewModel, enter)
+            }
+        }
+
+        item(key = "stats_card", contentType = "kv") {
+            DetailKeyValueList(rows = rows, modifier = Modifier.staggerIn(enter, 2).padding(bottom = 28.dp))
+        }
+
+        if (canManage) {
+            item(key = "manage_menu", contentType = "menu") {
+                DetailMenu(modifier = Modifier.staggerIn(enter, 3)) {
+                    UserManagementActions(user, viewModel, isSelf, isRoot, onConfirm)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserDetailSheets(
+    uiState: UserDetailState,
+    viewModel: UserDetailViewModel,
+    siteStatus: SiteStatus?,
+) {
+    val securityVerify by viewModel.securityVerify.collectAsStateWithLifecycle()
+    val user = uiState.user
+    securityVerify?.let { verify ->
+        SecurityVerifySheet(
+            state = verify,
+            onSubmit = viewModel::submitSecurityVerify,
+            onClearError = viewModel::clearSecurityVerifyError,
+            onDismiss = viewModel::dismissSecurityVerify,
+        )
+    }
     if (user != null) {
         when (val sheet = uiState.activeSheet) {
             is UserDetailSheet.AdjustQuota -> AdjustQuotaSheet(
@@ -240,6 +306,7 @@ fun UserDetailScreen(
             is UserDetailSheet.ChangeGroup -> ChangeGroupSheet(
                 user = user,
                 groups = uiState.groups,
+                isSubmitting = sheet.isSubmitting,
                 onSelect = viewModel::changeGroup,
                 onDismiss = viewModel::dismissSheet,
             )
@@ -257,9 +324,17 @@ fun UserDetailScreen(
             null -> Unit
         }
     }
+}
 
+@Composable
+private fun UserActionConfirmation(
+    user: AdminUser?,
+    viewModel: UserDetailViewModel,
+    confirmAction: String?,
+    onDismiss: () -> Unit,
+) {
     if (confirmAction != null && user != null) {
-        val action = confirmAction!!
+        val action = confirmAction
         val spec = when (action) {
             "disable" -> ConfirmSpec(
                 title = "禁用 ${user.username}？",
@@ -292,7 +367,7 @@ fun UserDetailScreen(
             confirmText = spec.confirmText,
             danger = spec.danger,
             onConfirm = {
-                confirmAction = null
+                onDismiss()
                 viewModel.requestVerify(
                     if (action == "delete") {
                         UserVerifyRequest.Delete(user.username)
@@ -305,23 +380,7 @@ fun UserDetailScreen(
                     },
                 )
             },
-            onDismiss = { confirmAction = null },
-        )
-    }
-
-    securityVerify?.let { verify ->
-        SecurityVerifySheet(
-            state = verify,
-            onSubmit = viewModel::submitSecurityVerify,
-            onClearError = viewModel::clearSecurityVerifyError,
-            onDismiss = viewModel::dismissSecurityVerify,
+            onDismiss = onDismiss,
         )
     }
 }
-
-private class ConfirmSpec(
-    val title: String,
-    val message: String,
-    val confirmText: String,
-    val danger: Boolean,
-)

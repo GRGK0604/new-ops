@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -80,7 +81,6 @@ fun AuditDetailScreen(
     showSnackbarHost: Boolean = true,
 ) {
     val statuses by container.statuses.collectAsStateWithLifecycle()
-    val colors = AppTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -131,87 +131,10 @@ fun AuditDetailScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         ) {
             item(key = "header", contentType = "header") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 24.dp)
-                        .clearAndSetSemantics {
-                            contentDescription = listOf(presentation.summary, presentation.categoryLabel, subtitle).joinToString("，")
-                        },
-                ) {
-                    Text(text = presentation.summary, color = colors.ink, style = DetailTitleStyle)
-                    Row(
-                        modifier = Modifier.padding(top = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        StatusDot(level = if (log.success) StatusLevel.Good else StatusLevel.Crit)
-                        Text(
-                            text = "$subtitle · ${presentation.categoryLabel}",
-                            color = if (log.success) colors.ink2 else colors.crit,
-                            style = DetailStatusStyle,
-                        )
-                    }
-                }
+                AuditDetailHeader(log, presentation, subtitle)
             }
 
-            presentation.description?.let { description ->
-                item(key = "description", contentType = "note") {
-                    SelectionContainer {
-                        NoteBox(
-                            text = description,
-                            icon = if (log.success) Icons.Outlined.Info else Icons.Outlined.ErrorOutline,
-                            critical = !log.success,
-                            modifier = Modifier.padding(bottom = 16.dp),
-                        )
-                    }
-                }
-            }
-
-            if (presentation.operationRows.isNotEmpty()) {
-                item(key = "operation", contentType = "details") {
-                    DetailCaption("操作")
-                    DetailKeyValueList(rows = presentation.operationRows, modifier = Modifier.padding(bottom = 28.dp))
-                }
-            }
-
-            if (presentation.requestRows.isNotEmpty() || copyables.isNotEmpty()) {
-                item(key = "request", contentType = "details") {
-                    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
-                        DetailCaption("请求")
-                        DetailKeyValueList(rows = presentation.requestRows)
-                        copyables.forEach { value ->
-                            CopyableRow(value = value, onCopy = { copyValue(value.label, value.value) })
-                        }
-                    }
-                }
-            }
-
-            if (presentation.extraRows.isNotEmpty()) {
-                item(key = "extra", contentType = "details") {
-                    DetailCaption("附加信息")
-                    DetailKeyValueList(rows = presentation.extraRows, modifier = Modifier.padding(bottom = 28.dp))
-                }
-            }
-
-            val channelId = presentation.channelId
-            if (site.isAdmin && channelId != null && channelId > 0L && log.category == "operation") {
-                item(key = "channel_link", contentType = "channel") {
-                    DetailMenu {
-                        MenuRow(
-                            title = "查看渠道 #$channelId",
-                            subtitle = "这次操作的渠道",
-                            icon = Icons.Outlined.Dns,
-                            showChevron = true,
-                            onClick = { onOpenChannel(channelId) },
-                        )
-                    }
-                }
-            }
-
-            item(key = "bottom_pad", contentType = "spacer") {
-                Spacer(Modifier.navigationBarsPadding())
-            }
+            auditDetails(log, presentation, site, copyables, ::copyValue, onOpenChannel)
         }
     }
 }
@@ -255,5 +178,99 @@ private fun CopyableRow(value: CopyableValue, onCopy: () -> Unit) {
                 modifier = Modifier.size(16.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun AuditDetailHeader(log: AuditLogEntry, presentation: AuditPresentation, subtitle: String) {
+    val colors = AppTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 24.dp)
+            .clearAndSetSemantics {
+                contentDescription = listOf(presentation.summary, presentation.categoryLabel, subtitle).joinToString("，")
+            },
+    ) {
+        Text(text = presentation.summary, color = colors.ink, style = DetailTitleStyle)
+        Row(
+            modifier = Modifier.padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusDot(level = if (log.success) StatusLevel.Good else StatusLevel.Crit)
+            Text(
+                text = "$subtitle · ${presentation.categoryLabel}",
+                color = if (log.success) colors.ink2 else colors.crit,
+                style = DetailStatusStyle,
+            )
+        }
+    }
+}
+
+private fun LazyListScope.auditDetails(
+    log: AuditLogEntry,
+    presentation: AuditPresentation,
+    site: Site,
+    copyables: List<CopyableValue>,
+    copyValue: (String, String) -> Unit,
+    onOpenChannel: (Long) -> Unit,
+) {
+    presentation.description?.let { description ->
+        item(key = "description", contentType = "note") {
+            SelectionContainer {
+                NoteBox(
+                    text = description,
+                    icon = if (log.success) Icons.Outlined.Info else Icons.Outlined.ErrorOutline,
+                    critical = !log.success,
+                    modifier = Modifier.padding(bottom = 16.dp),
+                )
+            }
+        }
+    }
+
+    if (presentation.operationRows.isNotEmpty()) {
+        item(key = "operation", contentType = "details") {
+            DetailCaption("操作")
+            DetailKeyValueList(rows = presentation.operationRows, modifier = Modifier.padding(bottom = 28.dp))
+        }
+    }
+
+    if (presentation.requestRows.isNotEmpty() || copyables.isNotEmpty()) {
+        item(key = "request", contentType = "details") {
+            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+                DetailCaption("请求")
+                DetailKeyValueList(rows = presentation.requestRows)
+                copyables.forEach { value ->
+                    CopyableRow(value = value, onCopy = { copyValue(value.label, value.value) })
+                }
+            }
+        }
+    }
+
+    if (presentation.extraRows.isNotEmpty()) {
+        item(key = "extra", contentType = "details") {
+            DetailCaption("附加信息")
+            DetailKeyValueList(rows = presentation.extraRows, modifier = Modifier.padding(bottom = 28.dp))
+        }
+    }
+
+    val channelId = presentation.channelId
+    if (site.isAdmin && channelId != null && channelId > 0L && log.category == "operation") {
+        item(key = "channel_link", contentType = "channel") {
+            DetailMenu {
+                MenuRow(
+                    title = "查看渠道 #$channelId",
+                    subtitle = "这次操作的渠道",
+                    icon = Icons.Outlined.Dns,
+                    showChevron = true,
+                    onClick = { onOpenChannel(channelId) },
+                )
+            }
+        }
+    }
+
+    item(key = "bottom_pad", contentType = "spacer") {
+        Spacer(Modifier.navigationBarsPadding())
     }
 }

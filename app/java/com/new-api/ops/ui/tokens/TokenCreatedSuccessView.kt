@@ -63,36 +63,7 @@ internal fun TokenCreatedSuccessView(
         snackbarHostState = snackbarHostState,
         showSnackbarHost = showSnackbarHost,
         bottomBar = {
-            Surface(
-                color = colors.bg,
-                tonalElevation = 0.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.bottomBarWindowInsets()) {
-                    HorizontalDivider(color = colors.line)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        AppSecondaryButton(
-                            text = "完成",
-                            onClick = onDone,
-                            large = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (!created.fullKey.isNullOrBlank()) {
-                            AppPrimaryButton(
-                                text = "复制 Key",
-                                onClick = { onCopyKey(created.fullKey) },
-                                large = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-            }
+            CreatedTokenActions(created, onCopyKey, onDone)
         },
     ) { innerPadding ->
         Column(
@@ -136,54 +107,99 @@ internal fun TokenCreatedSuccessView(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(24.dp))
-            if (!created.fullKey.isNullOrBlank()) {
-                SelectionContainer {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.bg2)
-                            .clickable { onCopyKey(created.fullKey) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = created.fullKey,
-                                color = colors.ink,
-                                style = MonoTextStyle.copy(fontSize = 13.sp, lineHeight = 20.sp),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.ContentCopy,
-                                contentDescription = "复制",
-                                tint = colors.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
+            CreatedTokenKey(created, onCopyKey)
+        }
+    }
+}
+
+@Composable
+private fun CreatedTokenActions(
+    created: CreatedTokenResult,
+    onCopyKey: (String) -> Unit,
+    onDone: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    Surface(
+        color = colors.bg,
+        tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.bottomBarWindowInsets()) {
+            HorizontalDivider(color = colors.line)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AppSecondaryButton(
+                    text = "完成",
+                    onClick = onDone,
+                    large = true,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!created.fullKey.isNullOrBlank()) {
+                    AppPrimaryButton(
+                        text = "复制 Key",
+                        onClick = { onCopyKey(created.fullKey) },
+                        large = true,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "之后也可以在令牌列表或详情页再次查看和复制 Key。",
-                    color = colors.ink3,
-                    style = MaterialTheme.typography.labelSmall,
-                    textAlign = TextAlign.Center,
-                )
-            } else {
-                Text(
-                    text = if (created.id != null) {
-                        "已高亮该新建令牌，请返回令牌列表查看并复制 Key。"
-                    } else {
-                        "令牌列表已刷新，请返回令牌列表查看并复制 Key。"
-                    },
-                    color = colors.ink2,
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center,
-                )
             }
         }
+    }
+}
+
+@Composable
+private fun CreatedTokenKey(created: CreatedTokenResult, onCopyKey: (String) -> Unit) {
+    val colors = AppTheme.colors
+    if (!created.fullKey.isNullOrBlank()) {
+        SelectionContainer {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.bg2)
+                    .clickable { onCopyKey(created.fullKey) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = created.fullKey,
+                        color = colors.ink,
+                        style = MonoTextStyle.copy(fontSize = 13.sp, lineHeight = 20.sp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = "复制",
+                        tint = colors.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "之后也可以在令牌列表或详情页再次查看和复制 Key。",
+            color = colors.ink3,
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = TextAlign.Center,
+        )
+    } else {
+        Text(
+            text = if (created.id != null) {
+                "已高亮该新建令牌，请返回令牌列表查看并复制 Key。"
+            } else {
+                "令牌列表已刷新，请返回令牌列表查看并复制 Key。"
+            },
+            color = colors.ink2,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+        )
     }
 }

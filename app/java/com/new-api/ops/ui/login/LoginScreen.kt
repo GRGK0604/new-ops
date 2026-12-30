@@ -2,9 +2,9 @@ package com.newapi.ops.ui.login
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,9 +56,6 @@ import com.newapi.ops.ui.components.SubPageScaffold
 import com.newapi.ops.ui.components.bottomBarWindowInsets
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.Motion
-import com.newapi.ops.ui.components.SiteAvatar
-import com.newapi.ops.ui.components.SiteRowLabels
-import com.newapi.ops.ui.components.siteSubtitle
 
 @Composable
 fun LoginScreen(
@@ -83,7 +80,6 @@ fun LoginScreen(
         factory = LoginViewModel.factory(container, initialUrl, reloginSiteId),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val colors = AppTheme.colors
 
     LaunchedEffect(state.loginCompleted) {
         if (state.loginCompleted) {
@@ -122,135 +118,7 @@ fun LoginScreen(
             }
         },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .bottomBarWindowInsets()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-        ) {
-            AnimatedContent(
-                targetState = state.step,
-                transitionSpec = { Motion.contentSwap() },
-                label = "login_step",
-            ) { step ->
-                when (step) {
-                    LoginStep.SiteUrl -> {
-                        val loggedInSites = remember(savedSites) { savedSites.filter { it.isLoggedIn } }
-                        SiteUrlStep(
-                            state = state,
-                            savedLoggedInSites = loggedInSites,
-                            onUrlChange = viewModel::onUrlChange,
-                            onConnect = viewModel::connectSite,
-                            onSelectSite = { id ->
-                                viewModel.editSiteUrl()
-                                onSelectExistingSite(id)
-                            },
-                        )
-                    }
-                    LoginStep.Credentials -> CredentialsStep(
-                        state = state,
-                        onUsernameChange = viewModel::onUsernameChange,
-                        onPasswordChange = viewModel::onPasswordChange,
-                        onEditUrl = viewModel::editSiteUrl,
-                        onSubmit = viewModel::submitLogin,
-                    )
-                    LoginStep.TwoFactor -> TwoFactorStep(
-                        state = state,
-                        onCodeChange = viewModel::onTwoFaCodeChange,
-                        onSubmit = viewModel::submitTwoFactor,
-                        onBack = viewModel::backToCredentials,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SiteUrlStep(
-    state: LoginUiState,
-    savedLoggedInSites: List<Site>,
-    onUrlChange: (String) -> Unit,
-    onConnect: () -> Unit,
-    onSelectSite: (String) -> Unit,
-) {
-    val colors = AppTheme.colors
-    Column {
-        Text(
-            text = "New-API 管理端",
-            color = colors.ink,
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "输入你的 New-API 服务地址，我们会先验证站点状态与登录方式。",
-            color = colors.ink2,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Spacer(Modifier.height(24.dp))
-
-        FormTextField(
-            value = state.urlInput,
-            onValueChange = onUrlChange,
-            label = "站点地址",
-            placeholder = "https://api.example.com",
-            hint = "支持 HTTPS 或局域网 HTTP，未写协议默认按 https:// 处理",
-            enabled = !state.isLoading,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(onDone = { onConnect() }),
-        )
-
-        if (!state.error.isNullOrBlank()) {
-            Spacer(Modifier.height(14.dp))
-            NoticeBanner(text = state.error)
-        }
-
-        Spacer(Modifier.height(24.dp))
-        AppPrimaryButton(
-            text = "连接站点",
-            onClick = onConnect,
-            loading = state.isLoading,
-            enabled = state.urlInput.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        if (savedLoggedInSites.isNotEmpty()) {
-            Spacer(Modifier.height(28.dp))
-            Text(
-                text = "或切换到已登录站点",
-                color = colors.ink3,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(start = 2.dp, bottom = 8.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                savedLoggedInSites.forEach { site ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.bg2)
-                            .clickable { onSelectSite(site.id) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SiteAvatar(initial = site.initial, highlighted = false, size = 34.dp)
-                        SiteRowLabels(
-                            title = site.name,
-                            subtitle = siteSubtitle(site),
-                            titleStyle = MaterialTheme.typography.titleSmall,
-                            subtitleStyle = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
+        LoginContent(state, viewModel, savedSites, innerPadding, onSelectExistingSite)
     }
 }
 
@@ -262,60 +130,8 @@ private fun CredentialsStep(
     onEditUrl: () -> Unit,
     onSubmit: () -> Unit,
 ) {
-    val colors = AppTheme.colors
-    var passwordVisible by remember { mutableStateOf(false) }
-    val status = state.siteStatus
-    val siteName = status?.systemName?.ifBlank { state.normalizedUrl } ?: state.normalizedUrl
-
     Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(colors.bg2)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = siteName,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                val meta = buildString {
-                    append(state.normalizedUrl.removePrefix("https://").removePrefix("http://"))
-                    if (!status?.version.isNullOrBlank()) {
-                        append(" · ")
-                        append(status?.version)
-                    }
-                }
-                Text(
-                    text = meta,
-                    color = colors.ink2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-            TextButton(onClick = onEditUrl, enabled = !state.isLoading) {
-                Text("更换", color = colors.primary, fontWeight = FontWeight.Medium)
-            }
-        }
-
-        if (state.isTurnstileBlocked) {
-            Spacer(Modifier.height(14.dp))
-            NoticeBanner(
-                text = "该站点启用了 Turnstile 人机验证，客户端暂不支持 Turnstile 登录。请在站点关闭 Turnstile 后再试，或更换其他站点。",
-            )
-        } else if (state.isPasswordLoginDisabled) {
-            Spacer(Modifier.height(14.dp))
-            NoticeBanner(
-                text = "该站点已关闭密码登录，暂时无法通过账号密码登录。",
-            )
-        }
+        LoginSiteHeader(state, onEditUrl)
 
         val canSubmitCredentials = !state.isTurnstileBlocked && !state.isPasswordLoginDisabled
 
@@ -333,39 +149,7 @@ private fun CredentialsStep(
         )
 
         Spacer(Modifier.height(16.dp))
-        FormTextField(
-            value = state.password,
-            onValueChange = onPasswordChange,
-            label = "密码",
-            placeholder = "请输入密码",
-            hint = if (status?.passwordLoginEncryptionEnabled == true) {
-                "该站点已开启登录密码 RSA-OAEP 加密传输"
-            } else {
-                "若账户开启了两步验证，将在下一步输入验证码"
-            },
-            enabled = canSubmitCredentials && !state.isLoading,
-            visualTransformation = if (passwordVisible) {
-                VisualTransformation.None
-            } else {
-                PasswordVisualTransformation()
-            },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(
-                onDone = { if (canSubmitCredentials) onSubmit() },
-            ),
-            trailing = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Icon(
-                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
-                        tint = colors.ink3,
-                    )
-                }
-            },
-        )
+        LoginPassword(state, canSubmitCredentials, onPasswordChange, onSubmit)
 
         if (!state.error.isNullOrBlank()) {
             Spacer(Modifier.height(14.dp))
@@ -448,12 +232,165 @@ private fun TwoFactorStep(
 }
 
 @Composable
-private fun NoticeBanner(
+internal fun NoticeBanner(
     text: String,
 ) {
     NoteBox(
         text = text,
         icon = Icons.Default.ErrorOutline,
         critical = true,
+    )
+}
+
+@Composable
+private fun LoginContent(
+    state: LoginUiState,
+    viewModel: LoginViewModel,
+    savedSites: List<Site>,
+    innerPadding: PaddingValues,
+    onSelectExistingSite: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+            .bottomBarWindowInsets()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+    ) {
+        AnimatedContent(
+            targetState = state.step,
+            transitionSpec = { Motion.contentSwap() },
+            label = "login_step",
+        ) { step ->
+            when (step) {
+                LoginStep.SiteUrl -> {
+                    val loggedInSites = remember(savedSites) { savedSites.filter { it.isLoggedIn } }
+                    SiteUrlStep(
+                        state = state,
+                        savedLoggedInSites = loggedInSites,
+                        onUrlChange = viewModel::onUrlChange,
+                        onConnect = viewModel::connectSite,
+                        onSelectSite = { id ->
+                            viewModel.editSiteUrl()
+                            onSelectExistingSite(id)
+                        },
+                    )
+                }
+                LoginStep.Credentials -> CredentialsStep(
+                    state = state,
+                    onUsernameChange = viewModel::onUsernameChange,
+                    onPasswordChange = viewModel::onPasswordChange,
+                    onEditUrl = viewModel::editSiteUrl,
+                    onSubmit = viewModel::submitLogin,
+                )
+                LoginStep.TwoFactor -> TwoFactorStep(
+                    state = state,
+                    onCodeChange = viewModel::onTwoFaCodeChange,
+                    onSubmit = viewModel::submitTwoFactor,
+                    onBack = viewModel::backToCredentials,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginSiteHeader(state: LoginUiState, onEditUrl: () -> Unit) {
+    val colors = AppTheme.colors
+    val status = state.siteStatus
+    val siteName = status?.systemName?.ifBlank { state.normalizedUrl } ?: state.normalizedUrl
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.bg2)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = siteName,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            val meta = buildString {
+                append(state.normalizedUrl.removePrefix("https://").removePrefix("http://"))
+                if (!status?.version.isNullOrBlank()) {
+                    append(" · ")
+                    append(status?.version)
+                }
+            }
+            Text(
+                text = meta,
+                color = colors.ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        TextButton(onClick = onEditUrl, enabled = !state.isLoading) {
+            Text("更换", color = colors.primary, fontWeight = FontWeight.Medium)
+        }
+    }
+
+    if (state.isTurnstileBlocked) {
+        Spacer(Modifier.height(14.dp))
+        NoticeBanner(
+            text = "该站点启用了 Turnstile 人机验证，客户端暂不支持 Turnstile 登录。请在站点关闭 Turnstile 后再试，或更换其他站点。",
+        )
+    } else if (state.isPasswordLoginDisabled) {
+        Spacer(Modifier.height(14.dp))
+        NoticeBanner(
+            text = "该站点已关闭密码登录，暂时无法通过账号密码登录。",
+        )
+    }
+}
+
+@Composable
+private fun LoginPassword(
+    state: LoginUiState,
+    canSubmitCredentials: Boolean,
+    onPasswordChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    var passwordVisible by remember { mutableStateOf(false) }
+    val status = state.siteStatus
+    FormTextField(
+        value = state.password,
+        onValueChange = onPasswordChange,
+        label = "密码",
+        placeholder = "请输入密码",
+        hint = if (status?.passwordLoginEncryptionEnabled == true) {
+            "该站点已开启登录密码 RSA-OAEP 加密传输"
+        } else {
+            "若账户开启了两步验证，将在下一步输入验证码"
+        },
+        enabled = canSubmitCredentials && !state.isLoading,
+        visualTransformation = if (passwordVisible) {
+            VisualTransformation.None
+        } else {
+            PasswordVisualTransformation()
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(
+            onDone = { if (canSubmitCredentials) onSubmit() },
+        ),
+        trailing = {
+            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                Icon(
+                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                    tint = colors.ink3,
+                )
+            }
+        },
     )
 }

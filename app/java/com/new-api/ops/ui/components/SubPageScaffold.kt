@@ -41,12 +41,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextOverflow
@@ -175,8 +173,6 @@ fun SubBarIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    badgeColor: Color? = null,
-    enabled: Boolean = true,
 ) {
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
@@ -186,10 +182,9 @@ fun SubBarIconButton(
             .size(40.dp)
             .clip(CircleShape)
             .drawBehind {
-                if (pressed && enabled) drawCircle(colors.bg3)
+                if (pressed) drawCircle(colors.bg3)
             }
             .clickable(
-                enabled = enabled,
                 role = Role.Button,
                 interactionSource = interactionSource,
                 indication = null,
@@ -198,31 +193,16 @@ fun SubBarIconButton(
             .clearAndSetSemantics {
                 this.contentDescription = contentDescription
                 role = Role.Button
-                if (enabled) onClick { onClick(); true } else disabled()
+                onClick { onClick(); true }
             },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (enabled) colors.ink2 else colors.ink2.copy(alpha = 0.35f),
+            tint = colors.ink2,
             modifier = Modifier.size(22.dp),
         )
-        if (badgeColor != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 7.dp, end = 7.dp)
-                    .size(8.dp)
-                    .drawBehind {
-                        drawCircle(
-                            color = colors.bg,
-                            radius = size.minDimension / 2f + 2.dp.toPx(),
-                        )
-                        drawCircle(color = badgeColor)
-                    },
-            )
-        }
     }
 }
 

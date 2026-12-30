@@ -5,10 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -85,7 +83,7 @@ internal class ChannelDetailInfo(
                 },
                 latencyLevel = if (testFailed) StatusLevel.Crit else channelLatencyLevel(ch.responseTime),
                 lastTest = formatRelativeTime(ch.testTime),
-                priorityWeight = "${ch.effectivePriority} / ${ch.effectiveWeight}",
+                priorityWeight = "${ch.priority ?: 0L} / ${ch.effectiveWeight}",
                 balance = if (ch.balanceUpdatedTime > 0L || ch.balance != 0.0) formatUsd(ch.balance) else "—",
                 used = formatQuota(ch.usedQuota, siteStatus),
                 groups = ch.groupList.joinToString("、").ifBlank { "default" },

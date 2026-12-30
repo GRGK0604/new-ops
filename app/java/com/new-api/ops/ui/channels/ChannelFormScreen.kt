@@ -28,9 +28,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
 import com.newapi.ops.data.model.ChannelTypes
+import com.newapi.ops.ui.admin.groups.GroupDraft
 import com.newapi.ops.ui.admin.groups.GroupEditorSheet
 import com.newapi.ops.ui.components.ConfirmDialog
 import com.newapi.ops.ui.components.ErrorState
+import com.newapi.ops.ui.components.FormNote
 import com.newapi.ops.ui.components.MessageEffect
 import com.newapi.ops.ui.components.RevealOnValidationFailure
 import com.newapi.ops.ui.components.SavingDialog
@@ -47,7 +49,6 @@ private class ChannelFormDialogs {
     var showTypePicker by mutableStateOf(false)
     var pickingMappingRowId by mutableStateOf<Long?>(null)
     var showUpstreamPicker by mutableStateOf(false)
-    var showNewGroupSheet by mutableStateOf(false)
     var pendingRisk by mutableStateOf<RiskConfirm?>(null)
 }
 
@@ -156,7 +157,7 @@ private fun ChannelFormContent(
         uiState.loadError != null -> {
             Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                 ErrorState(
-                    message = uiState.loadError.orEmpty(),
+                    message = uiState.loadError,
                     onRetry = viewModel::loadInitialData,
                 )
             }
@@ -219,6 +220,10 @@ private fun ChannelModelFields(
         onAddModelsFromInput = viewModel.models::addModelsFromInput,
     )
 
+    val original = uiState.initialSnapshot?.mapping
+    if (original?.error != null && original == uiState.mappingDraft()) {
+        FormNote(text = "原模型映射格式异常。未修改时将保留原值，清空后保存会删除映射。", isError = false)
+    }
     ModelMappingSection(
         mode = uiState.mappingMode,
         rows = uiState.mappingRows,
@@ -248,11 +253,11 @@ private fun ChannelOtherFields(
         targets = errorTargets,
         onRetryOption = viewModel::retryOption,
         onToggleGroup = viewModel::toggleGroup,
-        onOpenNewGroup = { dialogs.showNewGroupSheet = true },
+        onOpenNewGroup = { viewModel.setGroupDraft(GroupDraft()) },
     )
 
     ChannelPriorityWeightSection(
-        priority = uiState.priority,
+        priority = uiState.priority ?: 0L,
         weight = uiState.weight,
         onPriorityChange = viewModel::setPriority,
         onWeightChange = viewModel::setWeight,
@@ -325,17 +330,17 @@ private fun ChannelFormPickers(
         )
     }
 
-    if (dialogs.showNewGroupSheet) {
+    uiState.groupDraft?.let { draft ->
         val existingNames = remember(uiState.availableGroups) {
             uiState.availableGroups.map { it.name }.toSet()
         }
         GroupEditorSheet(
-            group = null,
+            draft = draft,
             existingNames = existingNames,
             submitState = uiState.newGroupSheet,
-            onClearServerError = viewModel::clearNewGroupError,
+            onChange = viewModel::setGroupDraft,
             onSave = viewModel::createNewGroup,
-            onDismiss = { dialogs.showNewGroupSheet = false },
+            onDismiss = { viewModel.setGroupDraft(null) },
         )
     }
 }

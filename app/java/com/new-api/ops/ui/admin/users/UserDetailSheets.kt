@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -32,7 +31,6 @@ import com.newapi.ops.util.formatRatio
 import com.newapi.ops.util.quotaCurrencySymbol
 import com.newapi.ops.util.quotaCurrencyUnitLabel
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdjustQuotaSheet(
     user: AdminUser,
@@ -48,13 +46,6 @@ internal fun AdjustQuotaSheet(
     val parsedAmount = state.amountText.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
     val convertedQuota = parsedAmount?.let { displayAmountToQuotaOrNull(it, status) }
     val symbol = quotaCurrencySymbol(status)
-    val quickValues = remember(status?.quotaDisplayType) {
-        if (status?.quotaDisplayType.equals("TOKENS", ignoreCase = true)) {
-            listOf(100_000, 500_000, 1_000_000, 5_000_000)
-        } else {
-            listOf(5, 10, 50, 100)
-        }
-    }
 
     val previewText = remember(state.mode, convertedQuota, user.quota, status) {
         if (convertedQuota == null) {
@@ -71,6 +62,7 @@ internal fun AdjustQuotaSheet(
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
+        dismissEnabled = !isSubmitting,
         title = "调整额度",
         subtitle = "${user.username} · 当前余额 ${formatQuota(user.quota, status)}",
     ) {
@@ -94,20 +86,7 @@ internal fun AdjustQuotaSheet(
                     imeAction = ImeAction.Done,
                 ),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                quickValues.forEach { preset ->
-                    val label = if (symbol.isNotEmpty()) "$symbol$preset" else formatNumber(preset.toLong())
-                    SelectableChip(
-                        label = label,
-                        selected = state.amountText.trim().toDoubleOrNull() == preset.toDouble(),
-                        enabled = !isSubmitting,
-                        onClick = { onAmountChange(preset.toString()) },
-                    )
-                }
-            }
+            QuotaPresets(state, status, symbol, onAmountChange)
             Spacer(Modifier.height(4.dp))
             AppPrimaryButton(
                 text = if (isSubmitting) "提交中…" else "确认调整",
@@ -119,17 +98,18 @@ internal fun AdjustQuotaSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChangeGroupSheet(
     user: AdminUser,
     groups: List<GroupInfo>,
+    isSubmitting: Boolean,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val currentGroup = user.group.ifBlank { "default" }
     AppBottomSheet(
         onDismissRequest = onDismiss,
+        dismissEnabled = !isSubmitting,
         title = "修改分组",
         subtitle = user.username,
     ) {
@@ -161,7 +141,6 @@ internal fun ChangeGroupSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EditUserSheet(
     user: AdminUser,
@@ -176,6 +155,7 @@ internal fun EditUserSheet(
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
+        dismissEnabled = !isSubmitting,
         title = "编辑资料与密码",
         subtitle = "@${user.username}",
     ) {
@@ -216,6 +196,36 @@ internal fun EditUserSheet(
                 loading = isSubmitting,
                 onClick = onSubmit,
                 modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuotaPresets(
+    state: UserDetailSheet.AdjustQuota,
+    status: SiteStatus?,
+    symbol: String,
+    onAmountChange: (String) -> Unit,
+) {
+    val quickValues = remember(status?.quotaDisplayType) {
+        if (status?.quotaDisplayType.equals("TOKENS", ignoreCase = true)) {
+            listOf(100_000, 500_000, 1_000_000, 5_000_000)
+        } else {
+            listOf(5, 10, 50, 100)
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        quickValues.forEach { preset ->
+            val label = if (symbol.isNotEmpty()) "$symbol$preset" else formatNumber(preset.toLong())
+            SelectableChip(
+                label = label,
+                selected = state.amountText.trim().toDoubleOrNull() == preset.toDouble(),
+                enabled = !state.isSubmitting,
+                onClick = { onAmountChange(preset.toString()) },
             )
         }
     }

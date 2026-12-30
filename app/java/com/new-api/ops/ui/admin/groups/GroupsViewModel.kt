@@ -10,6 +10,7 @@ import com.newapi.ops.SiteSession
 import com.newapi.ops.data.GroupApi
 import com.newapi.ops.data.GroupInfo
 import com.newapi.ops.data.PartialSaveException
+import com.newapi.ops.ui.common.SheetSubmitState
 import com.newapi.ops.ui.common.UiMessage
 import com.newapi.ops.ui.state.ReadGeneration
 import com.newapi.ops.util.runSuspendCatching
@@ -22,7 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import com.newapi.ops.ui.common.SheetSubmitState
 
 data class GroupsState(
     val isLoading: Boolean = true,
@@ -30,6 +30,7 @@ data class GroupsState(
     val isSaving: Boolean = false,
     /** 新建、编辑分组弹层的提交状态（同一时间只开一个）。 */
     val sheet: SheetSubmitState = SheetSubmitState(),
+    val groupDraft: GroupDraft? = null,
     val error: String? = null,
     val groups: List<GroupInfo> = emptyList(),
     val hasFullConfig: Boolean = false,
@@ -64,7 +65,9 @@ class GroupsViewModel(
         load(showSkeleton = true)
     }
 
-    fun refresh() = load(showSkeleton = false)
+    fun refresh() {
+        if (!_state.value.isSaving) load(showSkeleton = false)
+    }
 
     private fun load(showSkeleton: Boolean) {
         val token = reads.startRead()
@@ -139,18 +142,19 @@ class GroupsViewModel(
         }
     }
 
-    private fun canWrite(name: String? = null): Boolean {
+    private fun canWrite(name: String? = null, deleting: Boolean = false): Boolean {
         val current = _state.value
         if (current.isSaving || !current.hasFullConfig || container.siteStore.getSite(siteId)?.user?.isRoot != true) {
             return false
         }
-        return name == null || current.groups.any { it.name == name && it.ratio != null }
+        return name == null || current.groups.any { it.name == name && (deleting || it.ratio != null) }
     }
 
     fun createGroup(name: String, ratio: Double, desc: String, usable: Boolean) {
         if (!canWrite()) return
+        reads.invalidate()
+        _state.update { it.copy(isSaving = true, isRefreshing = false, sheet = it.sheet.started()) }
         viewModelScope.launch {
-            _state.update { it.copy(isSaving = true, sheet = it.sheet.started()) }
             try {
                 apis.groupApi.createGroup(name = name, ratio = ratio, desc = desc, usable = usable)
                 session.notifyChannelsChanged()
@@ -172,8 +176,9 @@ class GroupsViewModel(
 
     fun updateGroup(name: String, ratio: Double, desc: String, usable: Boolean) {
         if (!canWrite(name)) return
+        reads.invalidate()
+        _state.update { it.copy(isSaving = true, isRefreshing = false, sheet = it.sheet.started()) }
         viewModelScope.launch {
-            _state.update { it.copy(isSaving = true, sheet = it.sheet.started()) }
             try {
                 apis.groupApi.updateGroup(name = name, ratio = ratio, desc = desc, usable = usable)
                 session.notifyChannelsChanged()
@@ -194,13 +199,14 @@ class GroupsViewModel(
     }
 
     fun deleteGroup(name: String) {
-        if (!canWrite(name)) return
+        if (!canWrite(name, deleting = true)) return
         if (name == "default") {
             emitSnackbar("default 是兜底分组，不能删除")
             return
         }
+        reads.invalidate()
+        _state.update { it.copy(isSaving = true, isRefreshing = false) }
         viewModelScope.launch {
-            _state.update { it.copy(isSaving = true) }
             try {
                 apis.groupApi.deleteGroup(name)
                 session.notifyChannelsChanged()
@@ -219,13 +225,10 @@ class GroupsViewModel(
         }
     }
 
-    fun clearSheetError() {
-        _state.update { it.copy(sheet = it.sheet.clearedError()) }
-    }
-
-    /** 弹层内的校验提示（例如不能删除 default），与服务端错误显示在同一位置。 */
-    fun showSheetError(message: String) {
-        _state.update { it.copy(sheet = it.sheet.failed(message)) }
+    fun setGroupDraft(draft: GroupDraft?) {
+        _state.update {
+            if (it.sheet.isSubmitting) it else it.copy(groupDraft = draft, sheet = it.sheet.clearedError())
+        }
     }
 
     /** 服务端已写入一部分：通知依赖方并重新读取权威值。 */

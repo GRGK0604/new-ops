@@ -12,9 +12,9 @@ import com.newapi.ops.ui.common.PagingState
 import com.newapi.ops.ui.common.SheetSubmitState
 import com.newapi.ops.ui.common.UiMessage
 import com.newapi.ops.ui.state.batchDeleteMessage
+import com.newapi.ops.ui.state.paging.ListSearch
 import com.newapi.ops.ui.state.paging.PageBatch
 import com.newapi.ops.ui.state.paging.PageSession
-import com.newapi.ops.ui.state.paging.ListSearch
 import com.newapi.ops.ui.state.reconcileSelection
 import com.newapi.ops.ui.state.resolveFrozenTargets
 import com.newapi.ops.ui.state.toggleSelectAll
@@ -57,6 +57,7 @@ data class GeneratedCodesResult(
 data class RedemptionsState(
     val paging: PagingState = PagingState(),
     val createSheet: SheetSubmitState = SheetSubmitState(),
+    val codeDraft: CodeDraft? = null,
     val detailSheet: SheetSubmitState = SheetSubmitState(),
     val isBatchBusy: Boolean = false,
     val items: List<Redemption> = emptyList(),
@@ -225,8 +226,8 @@ class RedemptionsViewModel(
         expiredTime: Long,
     ) {
         if (_state.value.isCreating) return
+        _state.update { it.copy(createSheet = it.createSheet.started()) }
         viewModelScope.launch {
-            _state.update { it.copy(createSheet = it.createSheet.started()) }
             try {
                 val codes = apis.redemptionApi.createRedemptions(
                     name = name,
@@ -256,8 +257,10 @@ class RedemptionsViewModel(
         }
     }
 
-    fun clearCreateError() {
-        _state.update { it.copy(createSheet = it.createSheet.clearedError()) }
+    fun setCodeDraft(draft: CodeDraft?) {
+        _state.update {
+            if (it.createSheet.isSubmitting) it else it.copy(codeDraft = draft, createSheet = it.createSheet.clearedError())
+        }
     }
 
     fun toggleStatus(item: Redemption) {

@@ -18,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -27,16 +29,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.layout.FirstBaseline
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.unit.Constraints
-import kotlin.math.max
-import kotlin.math.min
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.RowIdStyle
 import com.newapi.ops.ui.theme.SummaryLineStyle
+import kotlin.math.max
+import kotlin.math.min
 
 private val LogModelTitleStyle = TextStyle(
     fontWeight = FontWeight.Medium,
@@ -64,7 +64,6 @@ internal fun LogRow(
 ) {
     val entry = item.entry
     val colors = AppTheme.colors
-    val iconTint = colors.ink3.copy(alpha = 0.85f)
 
     Row(
         modifier = modifier
@@ -87,30 +86,7 @@ internal fun LogRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            TitleWithChannel(
-                title = {
-                    Text(
-                        text = item.titleText,
-                        color = colors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = LogModelTitleStyle,
-                    )
-                },
-                channel = if (item.channelText.isEmpty()) {
-                    null
-                } else {
-                    {
-                        Text(
-                            text = item.channelText,
-                            color = colors.ink3,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = RowIdStyle,
-                        )
-                    }
-                },
-            )
+            LogTitle(item)
 
             if (entry.isError) {
                 Text(
@@ -125,58 +101,10 @@ internal fun LogRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = promptPainter,
-                            contentDescription = null,
-                            tint = iconTint,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = item.promptTokensText,
-                            color = colors.ink3,
-                            maxLines = 1,
-                            style = SummaryLineStyle,
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = completionPainter,
-                            contentDescription = null,
-                            tint = iconTint,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = item.completionTokensText,
-                            color = colors.ink3,
-                            maxLines = 1,
-                            style = SummaryLineStyle,
-                        )
-                    }
+                    TokenCount(promptPainter, item.promptTokensText)
+                    TokenCount(completionPainter, item.completionTokensText)
                     if (item.cacheTokensText.isNotEmpty()) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                painter = cachePainter,
-                                contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = item.cacheTokensText,
-                                color = colors.ink3,
-                                maxLines = 1,
-                                style = SummaryLineStyle,
-                            )
-                        }
+                        TokenCount(cachePainter, item.cacheTokensText)
                     }
                 }
             } else {
@@ -190,31 +118,7 @@ internal fun LogRow(
             }
         }
 
-        Column(
-            modifier = Modifier.widthIn(min = 56.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            val primaryColor = when {
-                entry.isError -> colors.crit
-                entry.quota > 0L || entry.isConsume -> colors.ink
-                else -> colors.ink2
-            }
-            Text(
-                text = item.primaryValueText,
-                color = primaryColor,
-                maxLines = 1,
-                textAlign = TextAlign.End,
-                style = LogValueStyle,
-            )
-            Text(
-                text = item.clockText,
-                color = colors.ink3,
-                maxLines = 1,
-                textAlign = TextAlign.End,
-                style = RowIdStyle,
-            )
-        }
+        LogAmount(item)
     }
 }
 
@@ -269,5 +173,88 @@ private fun TitleWithChannel(
                 channelPlaceable.place(titlePlaceable.width + gap, channelY)
             }
         }
+    }
+}
+
+@Composable
+private fun TokenCount(painter: Painter, text: String) {
+    val colors = AppTheme.colors
+    val iconTint = colors.ink3.copy(alpha = 0.85f)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painter,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(12.dp),
+        )
+        Text(
+            text = text,
+            color = colors.ink3,
+            maxLines = 1,
+            style = SummaryLineStyle,
+        )
+    }
+}
+
+@Composable
+private fun LogTitle(item: LogListItem) {
+    val colors = AppTheme.colors
+    TitleWithChannel(
+        title = {
+            Text(
+                text = item.titleText,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = LogModelTitleStyle,
+            )
+        },
+        channel = if (item.channelText.isEmpty()) {
+            null
+        } else {
+            {
+                Text(
+                    text = item.channelText,
+                    color = colors.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = RowIdStyle,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun LogAmount(item: LogListItem) {
+    val colors = AppTheme.colors
+    val entry = item.entry
+    Column(
+        modifier = Modifier.widthIn(min = 56.dp),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        val primaryColor = when {
+            entry.isError -> colors.crit
+            entry.quota > 0L || entry.isConsume -> colors.ink
+            else -> colors.ink2
+        }
+        Text(
+            text = item.primaryValueText,
+            color = primaryColor,
+            maxLines = 1,
+            textAlign = TextAlign.End,
+            style = LogValueStyle,
+        )
+        Text(
+            text = item.clockText,
+            color = colors.ink3,
+            maxLines = 1,
+            textAlign = TextAlign.End,
+            style = RowIdStyle,
+        )
     }
 }

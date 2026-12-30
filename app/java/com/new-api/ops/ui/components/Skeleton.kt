@@ -236,13 +236,12 @@ private fun SkeletonRow(
 /**
  * 详情页骨架，对应 `DetailHeader`（22sp 标题 + 状态行）、`DetailButtonRow`（两颗 40dp 胶囊）
  * 和若干 `DetailKeyValueRow`（左键右值，40dp）。外层左右 16dp 由调用方给出，这里只加 `.d-head` 的 4dp。
- * 区块序号：标题 0、按钮 1、键值区 2（[showButtons] 为 false 时键值区为 1），与详情页真实区块一一对应。
+ * 区块序号：标题 0、按钮 1、键值区 2，与详情页真实区块一一对应。
  */
 @Composable
 fun SkeletonDetail(
     modifier: Modifier = Modifier,
     rows: Int = 7,
-    showButtons: Boolean = true,
     exit: ListEnterAnimation? = null,
 ) {
     val phase = rememberShimmerPhase()
@@ -266,20 +265,18 @@ fun SkeletonDetail(
                 TextBar(phase, 18.dp, 9.dp, Modifier.fillMaxWidth(0.46f))
             }
         }
-        if (showButtons) {
-            Row(
-                modifier = Modifier
-                    .skeletonOut(exit, 1)
-                    .fillMaxWidth()
-                    .padding(bottom = 28.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val pill = RoundedCornerShape(20.dp)
-                ShimmerBlock(phase, Modifier.weight(1f).height(40.dp), shape = pill, lag = RowLag)
-                ShimmerBlock(phase, Modifier.weight(1f).height(40.dp), shape = pill, lag = RowLag)
-            }
+        Row(
+            modifier = Modifier
+                .skeletonOut(exit, 1)
+                .fillMaxWidth()
+                .padding(bottom = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val pill = RoundedCornerShape(20.dp)
+            ShimmerBlock(phase, Modifier.weight(1f).height(40.dp), shape = pill, lag = RowLag)
+            ShimmerBlock(phase, Modifier.weight(1f).height(40.dp), shape = pill, lag = RowLag)
         }
-        Column(modifier = Modifier.skeletonOut(exit, if (showButtons) 2 else 1)) {
+        Column(modifier = Modifier.skeletonOut(exit, 2)) {
             repeat(rows) { idx ->
                 val lag = (idx + 2) * RowLag
                 Row(

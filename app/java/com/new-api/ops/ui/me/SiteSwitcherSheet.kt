@@ -15,11 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,16 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.newapi.ops.data.model.Site
 import com.newapi.ops.ui.components.AppBottomSheet
 import com.newapi.ops.ui.components.ConfirmDialog
-import com.newapi.ops.ui.components.SiteAvatar
-import com.newapi.ops.ui.components.SiteRowLabels
-import com.newapi.ops.ui.components.siteSubtitle
+import com.newapi.ops.ui.components.SiteRow
 import com.newapi.ops.ui.theme.AppTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,43 +55,13 @@ fun SiteSwitcherSheet(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             sites.forEach { site ->
-                val isCurrent = site.id == currentSiteId
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isCurrent) colors.bg2 else Color.Transparent)
-                        .clickable { close { onSelectSite(site) } }
-                        .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SiteAvatar(initial = site.initial, highlighted = isCurrent, size = 34.dp)
-                    SiteRowLabels(
-                        title = site.name,
-                        subtitle = siteSubtitle(site),
-                        titleStyle = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-                        subtitleStyle = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (isCurrent) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "当前站点",
-                            tint = colors.primary,
-                            modifier = Modifier.padding(end = 4.dp).size(20.dp),
-                        )
-                    }
-                    IconButton(onClick = { siteToDelete = site }) {
-                        Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = "移除站点",
-                            tint = colors.ink3,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                }
+                SiteRow(
+                    site = site,
+                    isCurrent = site.id == currentSiteId,
+                    onSelect = { close { onSelectSite(site) } },
+                    onDelete = { siteToDelete = site },
+                    startPadding = 10.dp,
+                )
             }
 
             Spacer(Modifier.height(6.dp))

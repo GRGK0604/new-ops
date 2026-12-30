@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +39,6 @@ import com.newapi.ops.ui.theme.AppTheme
  * 安全验证弹层，纯展示：有 [state] 就渲染；验证方式、加载、提交中与错误全部来自宿主 ViewModel（见 `SecurityVerifier`）。
  * 弹层只保留输入框内容、显示密码、当前页签等瞬态。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SecurityVerifySheet(
     state: SecurityVerifyState,
@@ -48,7 +46,6 @@ fun SecurityVerifySheet(
     onClearError: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = AppTheme.colors
     val prompt = state.prompt
 
     var selectedTab by remember(prompt) { mutableIntStateOf(0) }
@@ -62,135 +59,167 @@ fun SecurityVerifySheet(
     val error = state.error
 
     AppBottomSheet(
-        onDismissRequest = { if (!submitting) onDismiss() },
+        onDismissRequest = onDismiss,
+        dismissEnabled = !submitting,
         title = prompt.title,
         subtitle = prompt.subtitle ?: "敏感操作需要验证当前账号身份",
     ) {
         val submitVerify = { currentMethod?.let { onSubmit(it, password, code) } ?: Unit }
-        when {
-            state.isLoadingMethods -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
-                        strokeWidth = 2.5.dp,
-                        color = colors.primary,
-                    )
+        VerificationContent(state) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                VerificationMethods(supportedMethods, selectedTab) {
+                    selectedTab = it
+                    onClearError()
                 }
-            }
-            state.loadError != null -> {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = state.loadError,
-                        color = colors.crit,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    AppSecondaryButton(
-                        text = "关闭",
-                        onClick = { close() },
-                        modifier = Modifier.fillMaxWidth(),
-                        large = true,
-                    )
-                }
-            }
-            supportedMethods.isEmpty() -> {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "当前账号没有可用的密码或两步验证方式，请前往网页端完成此操作。",
-                        color = colors.ink2,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    AppSecondaryButton(
-                        text = "知道了",
-                        onClick = { close() },
-                        modifier = Modifier.fillMaxWidth(),
-                        large = true,
-                    )
-                }
-            }
-            else -> {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (supportedMethods.size > 1) {
-                        SegmentedControl(
-                            options = supportedMethods.map {
-                                if (it == SecurityVerifyMethod.PASSWORD) "密码验证" else "两步验证码"
-                            },
-                            selectedIndex = selectedTab.coerceIn(0, supportedMethods.lastIndex),
-                            onSelect = {
-                                selectedTab = it
-                                onClearError()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
 
-                    if (currentMethod == SecurityVerifyMethod.PASSWORD) {
-                        FormTextField(
-                            value = password,
-                            onValueChange = {
-                                password = it
-                                onClearError()
-                            },
-                            label = "当前账号密码",
-                            placeholder = "输入登录密码",
-                            error = error,
-                            enabled = !submitting,
-                            visualTransformation = if (passwordVisible) {
-                                VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { submitVerify() }),
-                            trailing = {
-                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                    Icon(
-                                        imageVector = if (passwordVisible) {
-                                            Icons.Outlined.VisibilityOff
-                                        } else {
-                                            Icons.Outlined.Visibility
-                                        },
-                                        contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
-                                        tint = colors.ink2,
-                                    )
-                                }
-                            },
-                        )
-                    } else {
-                        FormTextField(
-                            value = code,
-                            onValueChange = {
-                                code = it
-                                onClearError()
-                            },
-                            label = "两步验证码",
-                            placeholder = "输入 6 位动态码或备用码",
-                            error = error,
-                            enabled = !submitting,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Ascii,
-                                imeAction = ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { submitVerify() }),
-                        )
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-                    AppPrimaryButton(
-                        text = if (submitting) "验证中…" else "确认验证",
-                        onClick = submitVerify,
-                        loading = submitting,
-                        modifier = Modifier.fillMaxWidth(),
+                if (currentMethod == SecurityVerifyMethod.PASSWORD) {
+                    VerificationPassword(
+                        password, passwordVisible, submitting, error,
+                        onChange = { password = it; onClearError() },
+                        onToggle = { passwordVisible = !passwordVisible },
+                        submitVerify = submitVerify,
+                    )
+                } else {
+                    FormTextField(
+                        value = code,
+                        onValueChange = {
+                            code = it
+                            onClearError()
+                        },
+                        label = "两步验证码",
+                        placeholder = "输入 6 位动态码或备用码",
+                        error = error,
+                        enabled = !submitting,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submitVerify() }),
                     )
                 }
+
+                Spacer(Modifier.height(4.dp))
+                AppPrimaryButton(
+                    text = if (submitting) "验证中…" else "确认验证",
+                    onClick = submitVerify,
+                    loading = submitting,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun VerificationMethods(
+    supportedMethods: List<String>,
+    selectedTab: Int,
+    onSelect: (Int) -> Unit,
+) {
+    if (supportedMethods.size > 1) {
+        SegmentedControl(
+            options = supportedMethods.map {
+                if (it == SecurityVerifyMethod.PASSWORD) "密码验证" else "两步验证码"
+            },
+            selectedIndex = selectedTab.coerceIn(0, supportedMethods.lastIndex),
+            onSelect = onSelect,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun VerificationPassword(
+    password: String,
+    passwordVisible: Boolean,
+    submitting: Boolean,
+    error: String?,
+    onChange: (String) -> Unit,
+    onToggle: () -> Unit,
+    submitVerify: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    FormTextField(
+        value = password,
+        onValueChange = onChange,
+        label = "当前账号密码",
+        placeholder = "输入登录密码",
+        error = error,
+        enabled = !submitting,
+        visualTransformation = if (passwordVisible) {
+            VisualTransformation.None
+        } else {
+            PasswordVisualTransformation()
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { submitVerify() }),
+        trailing = {
+            IconButton(onClick = onToggle) {
+                Icon(
+                    imageVector = if (passwordVisible) {
+                        Icons.Outlined.VisibilityOff
+                    } else {
+                        Icons.Outlined.Visibility
+                    },
+                    contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                    tint = colors.ink2,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun AppSheetScope.VerificationContent(state: SecurityVerifyState, fields: @Composable () -> Unit) {
+    val colors = AppTheme.colors
+    when {
+        state.isLoadingMethods -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(26.dp),
+                    strokeWidth = 2.5.dp,
+                    color = colors.primary,
+                )
+            }
+        }
+        state.loadError != null -> {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = state.loadError,
+                    color = colors.crit,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                AppSecondaryButton(
+                    text = "关闭",
+                    onClick = { close() },
+                    modifier = Modifier.fillMaxWidth(),
+                    large = true,
+                )
+            }
+        }
+        state.methods.isEmpty() -> {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "当前账号没有可用的密码或两步验证方式，请前往网页端完成此操作。",
+                    color = colors.ink2,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                AppSecondaryButton(
+                    text = "知道了",
+                    onClick = { close() },
+                    modifier = Modifier.fillMaxWidth(),
+                    large = true,
+                )
+            }
+        }
+        else -> fields()
     }
 }

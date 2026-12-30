@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,7 +16,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
@@ -143,14 +141,14 @@ internal class FexpChoreography(initialExpanded: Boolean) {
 
 /**
  * Whether [x] (in the options layer's own coordinates, [width] wide) lies in the part the reveal clip shows at [clip]:
- * a band of `(width + extraPx) * clip` from the trigger side (the start, or the end when [mirrored]). Fully revealed
+ * a band of `(width + extraPx) * clip` from the trigger side. Fully revealed
  * (the clip is dropped from 0.999) everything shows. Pure; the options layer's drawing clip uses the same geometry.
  */
-internal fun isRevealed(x: Float, width: Float, clip: Float, extraPx: Float, mirrored: Boolean): Boolean {
+internal fun isRevealed(x: Float, width: Float, clip: Float, extraPx: Float): Boolean {
     if (clip >= 0.999f) return true
     if (clip <= 0.001f) return false
     val revealed = (width + extraPx) * clip
-    return if (mirrored) x >= width - revealed else x <= revealed
+    return x <= revealed
 }
 
 /**
@@ -239,15 +237,11 @@ fun rememberExpandableStripState(): ExpandableStripState {
     return remember(scope, context) { ExpandableStripState(scope, context) }
 }
 
-/** Which way an [ExpandableFilterStrip] opens: from a trigger at the start towards the end, or mirrored. */
-enum class FilterStripDirection { StartToEnd, EndToStart }
-
 @Composable
 internal fun rememberStripMotion(
     expanded: Boolean,
     optionCount: Int,
     selectedOptionIndex: Int,
-    leadingSlots: Int,
 ): FexpChoreography {
     val choreography = remember { FexpChoreography(expanded) }
     LaunchedEffect(expanded) {
@@ -256,10 +250,10 @@ internal fun rememberStripMotion(
             choreography.startRestAlpha = choreography.restAlpha()
             choreography.startRestTxFrac = choreography.restTxFrac()
             choreography.startIndAlpha = choreography.indicatorAlpha()
-            choreography.selectedIdxSnapshot = selectedOptionIndex.coerceAtLeast(0) + leadingSlots
+            choreography.selectedIdxSnapshot = selectedOptionIndex.coerceAtLeast(0)
             choreography.targetExpanded = expanded
             val totalMs = if (expanded) {
-                val maxOptEnd = Motion.Fast + (optionCount + leadingSlots - 1).coerceAtLeast(0) * Motion.FexpStaggerStep + Motion.Slow
+                val maxOptEnd = Motion.Fast + (optionCount - 1).coerceAtLeast(0) * Motion.FexpStaggerStep + Motion.Slow
                 val indEnd = Motion.Fast + choreography.selectedIdxSnapshot * Motion.FexpStaggerStep + Motion.FexpIndicatorExtraDelay + Motion.Medium
                 maxOf(maxOptEnd, indEnd).toFloat()
             } else {

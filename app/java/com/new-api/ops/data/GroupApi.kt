@@ -103,11 +103,12 @@ class GroupApi(
         if (name == "default") throw ApiException("default 是兜底分组，不能删除")
         val tables = readTables()
         val writes = ArrayList<Pair<String, String>>(2)
-        if (name in tables.ratios) {
-            writes += KEY_GROUP_RATIO to json.encodeToString(tables.ratios - name)
-        }
+        // 先撤下用户入口。第二笔失败时倍率仍在，可安全重试。
         if (name in tables.usable) {
             writes += KEY_USER_USABLE_GROUPS to json.encodeToString(tables.usable - name)
+        }
+        if (name in tables.ratios) {
+            writes += KEY_GROUP_RATIO to json.encodeToString(tables.ratios - name)
         }
         optionApi.updateOptionsInOrder(writes)
     }

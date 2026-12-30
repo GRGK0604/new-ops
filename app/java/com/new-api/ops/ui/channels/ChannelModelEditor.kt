@@ -122,47 +122,26 @@ internal class ChannelModelEditor(private val state: MutableStateFlow<ChannelFor
     fun switchMappingMode(target: MappingEditMode) {
         editFormState { cur ->
             if (cur.mappingMode == target) return@editFormState cur
-            if (target == MappingEditMode.Json) {
-                val complete = cur.mappingRows.filter { it.from.isNotBlank() && it.to.isNotBlank() }
-                val incompleteCount = cur.mappingRows.count {
-                    (it.from.isNotBlank() || it.to.isNotBlank()) && !(it.from.isNotBlank() && it.to.isNotBlank())
-                }
-                val map = LinkedHashMap<String, String>()
-                complete.forEach { map[it.from.trim()] = it.to.trim() }
-                val jsonText = if (map.isNotEmpty()) PrettyChannelJson.encodeToString(map) else ""
-                cur.copy(
-                    mappingMode = MappingEditMode.Json,
-                    mappingJson = jsonText,
-                    errors = cur.errors.without(ChannelFormField.Mapping),
-                    message = if (incompleteCount > 0) {
-                        UiMessage(text = "$incompleteCount 条未填完整的映射未带入 JSON")
-                    } else {
-                        cur.message
-                    },
+            val draft = cur.mappingDraft()
+            draft.error?.let { error ->
+                return@editFormState cur.copy(
+                    errors = cur.errors.with(ChannelFormField.Mapping, error),
+                    message = UiMessage(text = error),
                 )
-            } else {
-                val raw = cur.mappingJson.trim()
-                val parsed = if (raw.isEmpty()) emptyMap() else Channel.parseModelMapping(raw)
-                if (parsed == null) {
-                    cur.copy(
-                        errors = cur.errors.with(
-                            ChannelFormField.Mapping,
-                            "JSON 格式有误（必须为字符串键值对象），改好后才能切回可视化",
-                        ),
-                        message = UiMessage(text = "JSON 格式有误，改好后才能切回可视化"),
-                    )
-                } else {
-                    val rows = rebuildMappingRowsFromJson(
-                        parsed = parsed,
-                        existingRows = cur.mappingRows,
-                        nextId = { nextMappingRowId++ },
-                    )
-                    cur.copy(
-                        mappingMode = MappingEditMode.Visual,
-                        mappingRows = rows,
-                        errors = cur.errors.without(ChannelFormField.Mapping),
-                    )
-                }
+            }
+            val map = draft.entries.toMap()
+            val errors = cur.errors.without(ChannelFormField.Mapping)
+            when (target) {
+                MappingEditMode.Json -> cur.copy(
+                    mappingMode = target,
+                    mappingJson = if (map.isEmpty()) "" else PrettyChannelJson.encodeToString(map),
+                    errors = errors,
+                )
+                MappingEditMode.Visual -> cur.copy(
+                    mappingMode = target,
+                    mappingRows = rebuildMappingRowsFromJson(map, cur.mappingRows) { nextMappingRowId++ },
+                    errors = errors,
+                )
             }
         }
     }
@@ -215,11 +194,9 @@ internal class ChannelModelEditor(private val state: MutableStateFlow<ChannelFor
         editFormState { cur ->
             val templates = ChannelTypes.mappingTemplatesFor(cur.type)
             if (cur.mappingMode == MappingEditMode.Json) {
-                val raw = cur.mappingJson.trim()
-                val parsed = if (raw.isEmpty()) linkedMapOf() else Channel.parseModelMapping(raw)?.toMutableMap()
-                if (parsed == null) {
-                    return@editFormState cur.copy(message = UiMessage(text = "JSON 格式有误，先改好再填模板"))
-                }
+                val draft = cur.mappingDraft()
+                draft.error?.let { return@editFormState cur.copy(message = UiMessage(text = it)) }
+                val parsed = draft.entries.toMap().toMutableMap()
                 var added = 0
                 for ((k, v) in templates) {
                     if (k !in parsed) {

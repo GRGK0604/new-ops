@@ -8,9 +8,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
 import com.newapi.ops.data.ApiException
+import com.newapi.ops.data.GroupApi
 import com.newapi.ops.data.GroupInfo
+import com.newapi.ops.data.PartialSaveException
 import com.newapi.ops.data.model.Channel
 import com.newapi.ops.data.model.ChannelTypes
+import com.newapi.ops.ui.admin.groups.GroupDraft
 import com.newapi.ops.ui.common.UiMessage
 import com.newapi.ops.util.runSuspendCatching
 import com.newapi.ops.util.shortenServerMessage
@@ -297,7 +300,7 @@ class ChannelFormViewModel(
     private fun ChannelFormState.fallbackModels(builtin: List<String>) =
         builtinModelCandidates(models, ChannelTypes.commonModelsFor(type), builtin)
 
-    fun setPriority(v: Int) = editFormState { it.copy(priority = v.coerceIn(-99, 99)) }
+    fun setPriority(v: Long) = editFormState { it.copy(priority = v) }
     fun setWeight(v: Int) = editFormState { it.copy(weight = v.coerceIn(0, 100)) }
     fun setTestModel(v: String) = editFormState { it.copy(testModel = v, errors = it.errors.without(ChannelFormField.TestModel)) }
     fun setAutoBan(v: Boolean) = editFormState { it.copy(autoBan = v) }
@@ -372,8 +375,8 @@ class ChannelFormViewModel(
 
     fun createNewGroup(name: String, ratio: Double, desc: String, usable: Boolean) {
         if (_state.value.isSaving || _state.value.newGroupSheet.isSubmitting) return
+        _state.update { it.copy(newGroupSheet = it.newGroupSheet.started()) }
         viewModelScope.launch {
-            _state.update { it.copy(newGroupSheet = it.newGroupSheet.started()) }
             try {
                 val created = apis.groupApi.createGroup(
                     name = name,
@@ -381,6 +384,7 @@ class ChannelFormViewModel(
                     desc = desc,
                     usable = usable,
                 )
+                session.notifyChannelsChanged()
                 _state.update { st ->
                     val nextGroups = (st.availableGroups.filterNot { it.name == created.name } + created)
                         .sortedWith(compareBy<GroupInfo> { it.name != "default" }.thenBy { it.name })
@@ -399,6 +403,10 @@ class ChannelFormViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: PartialSaveException) {
+                session.notifyChannelsChanged()
+                val groups = runSuspendCatching { apis.groupApi.getGroupsForEditing() }.getOrNull()
+                _state.update { it.afterPartialGroupCreation(groups, e.describe(GroupApi::optionLabel)) }
             } catch (e: Exception) {
                 // 错误显示在弹层里：提示条会被模态弹层挡住。
                 val shortErr = shortenServerMessage(e.message ?: "未知错误")
@@ -409,8 +417,10 @@ class ChannelFormViewModel(
         }
     }
 
-    fun clearNewGroupError() {
-        _state.update { it.copy(newGroupSheet = it.newGroupSheet.clearedError()) }
+    fun setGroupDraft(draft: GroupDraft?) {
+        _state.update {
+            if (it.newGroupSheet.isSubmitting) it else it.copy(groupDraft = draft, newGroupSheet = it.newGroupSheet.clearedError())
+        }
     }
 
     // ---- Save ----
@@ -477,15 +487,6 @@ class ChannelFormViewModel(
 
     fun clearMessage(id: Long) {
         _state.update { if (it.message?.id == id) it.copy(message = null) else it }
-    }
-
-    private fun mergeGroups(fromApi: List<GroupInfo>, extraNames: List<String>): List<GroupInfo> {
-        val known = fromApi.map { it.name }.toSet()
-        val extras = extraNames.filter { it.isNotBlank() && it !in known }
-            .distinct()
-            .map { GroupInfo(name = it) }
-        val combined = (fromApi + extras).ifEmpty { listOf(GroupInfo(name = "default", ratio = 1.0)) }
-        return combined.sortedWith(compareBy<GroupInfo> { it.name != "default" }.thenBy { it.name })
     }
 
     companion object {

@@ -1,7 +1,6 @@
 package com.newapi.ops.ui.admin.pricing
 
 import androidx.activity.compose.BackHandler
-import com.newapi.ops.ui.components.SkeletonList
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,25 +14,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +54,7 @@ import com.newapi.ops.ui.components.MessageEffect
 import com.newapi.ops.ui.components.RefreshableContent
 import com.newapi.ops.ui.components.SectionHeader
 import com.newapi.ops.ui.components.SegmentedControl
+import com.newapi.ops.ui.components.SkeletonList
 import com.newapi.ops.ui.components.SubmitStateEffect
 import com.newapi.ops.ui.components.TopBarIconButton
 import com.newapi.ops.ui.components.TopBarSearchConfig
@@ -77,7 +75,6 @@ private val PricingModelTitleStyle = MonoTextStyle.copy(
     lineHeight = 22.sp,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelPricingScreen(
     container: AppContainer,
@@ -90,18 +87,10 @@ fun ModelPricingScreen(
     val viewModel: ModelPricingViewModel = viewModel(factory = ModelPricingViewModel.factory(container, session))
     val uiState by viewModel.state.collectAsStateWithLifecycle()
 
-    val colors = AppTheme.colors
     val listState = rememberLazyListState()
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val filterLabels = remember { PricingFilter.entries.map { it.label } }
 
-    var editingItem by remember { mutableStateOf<ModelPricingItem?>(null) }
-    var creatingNew by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = uiState.isSearching) {
-        viewModel.setSearching(false)
-    }
-
+    BackHandler(enabled = uiState.isSearching) { viewModel.setSearching(false) }
     MessageEffect(uiState.message, snackbarHostState, viewModel::clearMessage)
 
     FloatingBarScreen(
@@ -122,7 +111,7 @@ fun ModelPricingScreen(
             TopBarIconButton(
                 icon = Icons.Default.Add,
                 contentDescription = "新增模型定价",
-                onClick = { creatingNew = true },
+                onClick = { viewModel.setPricingDraft(PricingDraft()) },
             )
         },
         filters = {
@@ -141,91 +130,16 @@ fun ModelPricingScreen(
         },
         modifier = modifier,
     ) { topContentPadding ->
-        RefreshableContent(
-            isLoading = uiState.isLoading,
-            isRefreshing = uiState.isRefreshing,
-            error = if (uiState.allItems.isEmpty()) uiState.error else null,
-            isEmpty = uiState.sections.isEmpty(),
-            onRefresh = viewModel::refresh,
-            topContentPadding = topContentPadding,
-            skeleton = { SkeletonList(showSummary = true, showHeader = true, exit = it, modifier = Modifier.padding(top = 4.dp)) },
-            emptyContent = {
-                EmptyState(
-                    title = "没有匹配的模型",
-                    description = if (uiState.query.isNotBlank() || uiState.filter != PricingFilter.All) {
-                        "换个关键词或筛选条件试试"
-                    } else {
-                        "点击右上角新增模型定价"
-                    },
-                )
-            },
-        ) {
-            val listEnter = LocalListEnter.current
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = topContentPadding + 4.dp, bottom = 32.dp + navBarBottom),
-            ) {
-                item(key = "formula_hint", contentType = "hint") {
-                    Text(
-                        text = "价格 = 模型倍率 × $2 / 百万 tokens，输出再乘补全倍率。右侧为每百万 tokens 输入 / 输出价",
-                        color = colors.ink3,
-                        style = MaterialTheme.typography.labelSmall,
-                        // 与骨架的说明行（序号 0）交叉过渡。
-                        modifier = Modifier.staggerIn(listEnter, 0).padding(horizontal = 20.dp, vertical = 6.dp),
-                    )
-                }
-
-                // 行序号在构建器里按同一份 sections 累加：LazyColumn 的内容 lambda 可能先于组合读到新 sections，
-                // 不能依赖组合期 remember 的数组（关闭搜索、分组数变多时会越界）。
-                var rowOffset = 0
-                uiState.sections.forEach { section ->
-                    val baseOffset = rowOffset
-                    rowOffset += section.items.size
-                    item(key = section.key, contentType = "header") {
-                        // 分组标题与本组第一行同一序号，按从上到下的顺序入场。
-                        SectionHeader(
-                            title = section.title,
-                            count = section.items.size,
-                            alert = section.alert,
-                            modifier = Modifier.animateListItem(this).staggerIn(listEnter, baseOffset),
-                        )
-                    }
-                    itemsIndexed(
-                        items = section.items,
-                        key = { _, it -> "${section.key}_${it.name}" },
-                        contentType = { _, _ -> "pricing" },
-                    ) { idx, item ->
-                        ModelPricingRow(
-                            item = item,
-                            onClick = { editingItem = item },
-                            modifier = Modifier.animateListItem(this).staggerIn(listEnter, baseOffset + idx),
-                        )
-                    }
-                }
-            }
-        }
+        PricingList(uiState, viewModel, listState, topContentPadding)
     }
 
-    editingItem?.let { target ->
+    uiState.pricingDraft?.let { draft ->
         EditPricingSheet(
-            item = target,
-            isNew = false,
+            draft = draft,
             submitState = uiState.editSheet,
-            onClearServerError = viewModel::clearEditError,
+            onChange = viewModel::setPricingDraft,
             onSave = viewModel::saveModelPricing,
-            onDismiss = { if (!uiState.isSaving) editingItem = null },
-        )
-    }
-
-    if (creatingNew) {
-        EditPricingSheet(
-            item = null,
-            isNew = true,
-            submitState = uiState.editSheet,
-            onClearServerError = viewModel::clearEditError,
-            onSave = viewModel::saveModelPricing,
-            onDismiss = { if (!uiState.isSaving) creatingNew = false },
+            onDismiss = { viewModel.setPricingDraft(null) },
         )
     }
 }
@@ -255,28 +169,37 @@ private fun ModelPricingRow(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+data class PricingDraft(
+    val modelName: String = "",
+    val modeIndex: Int = 0,
+    val ratioText: String = "",
+    val completionText: String = "1",
+    val priceText: String = "",
+    val error: String? = null,
+    val isNew: Boolean = true,
+) {
+    companion object {
+        fun from(item: ModelPricingItem) = PricingDraft(
+            modelName = item.name,
+            modeIndex = if (item.isPerCall) 1 else 0,
+            ratioText = item.modelRatio?.asPricingInput().orEmpty(),
+            completionText = item.completionRatio?.asPricingInput() ?: "1",
+            priceText = item.modelPrice?.asPricingInput().orEmpty(),
+            isNew = false,
+        )
+    }
+}
+
 @Composable
 private fun EditPricingSheet(
-    item: ModelPricingItem?,
-    isNew: Boolean,
+    draft: PricingDraft,
     submitState: SheetSubmitState,
-    onClearServerError: () -> Unit,
+    onChange: (PricingDraft) -> Unit,
     onSave: (name: String, perCall: Boolean, ratio: Double?, comp: Double?, price: Double?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var modelName by remember(item) { mutableStateOf(item?.name.orEmpty()) }
-    var modeIndex by remember(item) { mutableIntStateOf(if (item?.isPerCall == true) 1 else 0) }
-    var ratioText by remember(item) {
-        mutableStateOf(item?.modelRatio?.asPricingInput().orEmpty())
-    }
-    var completionText by remember(item) {
-        mutableStateOf(item?.completionRatio?.asPricingInput() ?: "1")
-    }
-    var priceText by remember(item) {
-        mutableStateOf(item?.modelPrice?.asPricingInput().orEmpty())
-    }
-    var error by remember(item) { mutableStateOf<String?>(null) }
+    val isNew = draft.isNew
+    val (modelName, modeIndex, ratioText, completionText, priceText, error) = draft
     val isSaving = submitState.isSubmitting
     val displayError = error ?: submitState.error
 
@@ -303,130 +226,171 @@ private fun EditPricingSheet(
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
-        title = if (isNew) "新增模型定价" else item?.name.orEmpty(),
+        dismissEnabled = !isSaving,
+        title = if (isNew) "新增模型定价" else modelName,
         subtitle = "保存后对新请求立即生效",
     ) {
-        SubmitStateEffect(submitState, onClearError = onClearServerError)
+        SubmitStateEffect(submitState)
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (isNew) {
-                FormTextField(
-                    value = modelName,
-                    onValueChange = {
-                        modelName = it
-                        error = null
-                        onClearServerError()
-                    },
-                    label = "模型名称",
-                    placeholder = "例如 gpt-5",
-                    enabled = !isSaving,
-                    textStyle = PillInputMonoStyle,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                )
-            }
-
-            SegmentedControl(
-                options = listOf("按倍率", "按次"),
-                selectedIndex = modeIndex,
-                onSelect = {
-                    modeIndex = it
-                    error = null
-                    onClearServerError()
-                },
-                modifier = Modifier.fillMaxWidth(),
+            if (isNew) FormTextField(
+                value = modelName,
+                onValueChange = { onChange(draft.copy(modelName = it, error = null)) },
+                label = "模型名称",
+                placeholder = "例如 gpt-5",
+                enabled = !isSaving,
+                textStyle = PillInputMonoStyle,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
-
-            if (modeIndex == 0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    FormTextField(
-                        value = ratioText,
-                        onValueChange = {
-                            ratioText = it
-                            error = null
-                            onClearServerError()
-                        },
-                        label = "模型倍率",
-                        placeholder = "例如 1.5",
-                        enabled = !isSaving,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Next,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                    FormTextField(
-                        value = completionText,
-                        onValueChange = {
-                            completionText = it
-                            error = null
-                            onClearServerError()
-                        },
-                        label = "补全倍率",
-                        placeholder = "例如 4",
-                        enabled = !isSaving,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Done,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            } else {
-                FormTextField(
-                    value = priceText,
-                    onValueChange = {
-                        priceText = it
-                        error = null
-                        onClearServerError()
-                    },
-                    label = "单次价格（美元）",
-                    placeholder = "例如 0.04",
-                    enabled = !isSaving,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal,
-                        imeAction = ImeAction.Done,
-                    ),
-                )
-            }
-
+            PricingModeFields(draft, modeIndex, isSaving, onChange)
             Text(
                 text = displayError ?: preview,
                 color = if (displayError != null) AppTheme.colors.crit else AppTheme.colors.ink2,
                 style = FormHintStyle,
             )
+            PricingSaveAction(draft, modeIndex, isSaving, parsedRatio, parsedComp, parsedPrice, onChange, onSave)
+        }
+    }
+}
 
-            Spacer(Modifier.height(4.dp))
-            AppPrimaryButton(
-                text = if (isSaving) "保存中…" else "保存定价",
-                loading = isSaving,
-                onClick = {
-                    val trimmedName = modelName.trim()
-                    if (trimmedName.isEmpty()) {
-                        error = "请填写模型名称"
-                        return@AppPrimaryButton
-                    }
-                    if (modeIndex == 0) {
-                        if (parsedRatio == null) {
-                            error = "模型倍率必须为有限非负数"
-                            return@AppPrimaryButton
-                        }
-                        if (parsedComp == null) {
-                            error = "补全倍率必须为有限非负数"
-                            return@AppPrimaryButton
-                        }
-                        onSave(trimmedName, false, parsedRatio, parsedComp, null)
-                    } else {
-                        if (parsedPrice == null) {
-                            error = "单次价格必须为有限非负数"
-                            return@AppPrimaryButton
-                        }
-                        onSave(trimmedName, true, null, null, parsedPrice)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
+@Composable
+private fun PricingModeFields(
+    draft: PricingDraft,
+    modeIndex: Int,
+    isSaving: Boolean,
+    onChange: (PricingDraft) -> Unit,
+) {
+    SegmentedControl(
+        options = listOf("按倍率", "按次"),
+        selectedIndex = modeIndex,
+        onSelect = { onChange(draft.copy(modeIndex = it, error = null)) },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (modeIndex == 0) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FormTextField(
+                value = draft.ratioText,
+                onValueChange = { onChange(draft.copy(ratioText = it, error = null)) },
+                label = "模型倍率", placeholder = "例如 1.5", enabled = !isSaving,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                modifier = Modifier.weight(1f),
             )
+            FormTextField(
+                value = draft.completionText,
+                onValueChange = { onChange(draft.copy(completionText = it, error = null)) },
+                label = "补全倍率", placeholder = "例如 4", enabled = !isSaving,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                modifier = Modifier.weight(1f),
+            )
+        }
+    } else FormTextField(
+        value = draft.priceText,
+        onValueChange = { onChange(draft.copy(priceText = it, error = null)) },
+        label = "单次价格（美元）", placeholder = "例如 0.04", enabled = !isSaving,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+    )
+}
+
+@Composable
+private fun PricingSaveAction(
+    draft: PricingDraft,
+    modeIndex: Int,
+    isSaving: Boolean,
+    parsedRatio: Double?,
+    parsedComp: Double?,
+    parsedPrice: Double?,
+    onChange: (PricingDraft) -> Unit,
+    onSave: (String, Boolean, Double?, Double?, Double?) -> Unit,
+) {
+    Spacer(Modifier.height(4.dp))
+    AppPrimaryButton(
+        text = if (isSaving) "保存中…" else "保存定价",
+        loading = isSaving,
+        onClick = {
+            val name = draft.modelName.trim()
+            when {
+                name.isEmpty() -> onChange(draft.copy(error = "请填写模型名称"))
+                modeIndex == 0 && parsedRatio == null -> onChange(draft.copy(error = "模型倍率必须为有限非负数"))
+                modeIndex == 0 && parsedComp == null -> onChange(draft.copy(error = "补全倍率必须为有限非负数"))
+                modeIndex != 0 && parsedPrice == null -> onChange(draft.copy(error = "单次价格必须为有限非负数"))
+                modeIndex == 0 -> onSave(name, false, parsedRatio, parsedComp, null)
+                else -> onSave(name, true, null, null, parsedPrice)
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun PricingList(
+    uiState: ModelPricingState,
+    viewModel: ModelPricingViewModel,
+    listState: LazyListState,
+    topContentPadding: Dp,
+) {
+    val colors = AppTheme.colors
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    RefreshableContent(
+        isLoading = uiState.isLoading,
+        isRefreshing = uiState.isRefreshing,
+        error = if (uiState.allItems.isEmpty()) uiState.error else null,
+        isEmpty = uiState.sections.isEmpty(),
+        onRefresh = viewModel::refresh,
+        topContentPadding = topContentPadding,
+        skeleton = { SkeletonList(showSummary = true, showHeader = true, exit = it, modifier = Modifier.padding(top = 4.dp)) },
+        emptyContent = {
+            EmptyState(
+                title = "没有匹配的模型",
+                description = if (uiState.query.isNotBlank() || uiState.filter != PricingFilter.All) {
+                    "换个关键词或筛选条件试试"
+                } else {
+                    "点击右上角新增模型定价"
+                },
+            )
+        },
+    ) {
+        val listEnter = LocalListEnter.current
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topContentPadding + 4.dp, bottom = 32.dp + navBarBottom),
+        ) {
+            item(key = "formula_hint", contentType = "hint") {
+                Text(
+                    text = "价格 = 模型倍率 × $2 / 百万 tokens，输出再乘补全倍率。右侧为每百万 tokens 输入 / 输出价",
+                    color = colors.ink3,
+                    style = MaterialTheme.typography.labelSmall,
+                    // 与骨架的说明行（序号 0）交叉过渡。
+                    modifier = Modifier.staggerIn(listEnter, 0).padding(horizontal = 20.dp, vertical = 6.dp),
+                )
+            }
+
+            // 行序号在构建器里按同一份 sections 累加：LazyColumn 的内容 lambda 可能先于组合读到新 sections，
+            // 不能依赖组合期 remember 的数组（关闭搜索、分组数变多时会越界）。
+            var rowOffset = 0
+            uiState.sections.forEach { section ->
+                val baseOffset = rowOffset
+                rowOffset += section.items.size
+                item(key = section.key, contentType = "header") {
+                    // 分组标题与本组第一行同一序号，按从上到下的顺序入场。
+                    SectionHeader(
+                        title = section.title,
+                        count = section.items.size,
+                        alert = section.alert,
+                        modifier = Modifier.animateListItem(this).staggerIn(listEnter, baseOffset),
+                    )
+                }
+                itemsIndexed(
+                    items = section.items,
+                    key = { _, it -> "${section.key}_${it.name}" },
+                    contentType = { _, _ -> "pricing" },
+                ) { idx, item ->
+                    ModelPricingRow(
+                        item = item,
+                        onClick = { viewModel.setPricingDraft(PricingDraft.from(item)) },
+                        modifier = Modifier.animateListItem(this).staggerIn(listEnter, baseOffset + idx),
+                    )
+                }
+            }
         }
     }
 }

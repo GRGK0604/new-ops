@@ -142,7 +142,6 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
         needMore: (List<T>) -> Boolean = { false },
         onAppended: suspend (PageLoaded<Q, T>) -> Unit,
         fallbackError: String = "加载更多失败",
-        onCommitted: () -> Unit = {},
     ) {
         if (paging.isLoading || paging.isRefreshing || paging.isLoadingMore) return
         if (!retry && paging.loadMoreError != null) return
@@ -172,7 +171,6 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
                 onAppended(PageLoaded(donePaging(total, hasMore), added, start.query, queryChanged = false))
                 if (gen != generation || shown !== start) return@launch
                 shown = Cursor(start.query, pageNum, loadedRaw, hasMore)
-                onCommitted()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

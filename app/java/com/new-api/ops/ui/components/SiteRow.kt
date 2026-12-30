@@ -1,15 +1,28 @@
 package com.newapi.ops.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,5 +88,55 @@ fun SiteRowLabels(
             overflow = TextOverflow.Ellipsis,
             style = subtitleStyle,
         )
+    }
+}
+
+@Composable
+fun SiteRow(
+    site: Site,
+    isCurrent: Boolean,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    startPadding: Dp = 12.dp,
+) {
+    val colors = AppTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isCurrent) colors.bg2 else Color.Transparent)
+            .clickable(onClick = onSelect)
+            .padding(start = startPadding, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SiteAvatar(initial = site.initial, highlighted = isCurrent, size = 34.dp)
+        SiteRowLabels(
+            title = site.name,
+            subtitle = siteSubtitle(site),
+            titleStyle = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+            subtitleStyle = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.weight(1f),
+        )
+        if (isCurrent) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = "当前站点",
+                tint = colors.primary,
+                modifier = Modifier
+                    .padding(end = 2.dp)
+                    .size(19.dp),
+            )
+        }
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Outlined.Delete,
+                contentDescription = "移除站点 ${site.name}",
+                tint = colors.ink3,
+                modifier = Modifier.size(19.dp),
+            )
+        }
     }
 }

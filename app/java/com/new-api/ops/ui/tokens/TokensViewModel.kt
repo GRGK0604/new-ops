@@ -7,13 +7,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
-import com.newapi.ops.data.ApiException
-import com.newapi.ops.data.model.SiteStatus
 import com.newapi.ops.data.model.Token
-import com.newapi.ops.data.model.TokenPage
 import com.newapi.ops.ui.common.ClipboardCopy
-import com.newapi.ops.ui.common.PagingState
-import com.newapi.ops.ui.common.StatusLevel
 import com.newapi.ops.ui.common.UiMessage
 import com.newapi.ops.ui.state.batchDeleteMessage
 import com.newapi.ops.ui.state.paging.PageBatch
@@ -22,8 +17,6 @@ import com.newapi.ops.ui.state.paging.ListSearch
 import com.newapi.ops.ui.state.reconcileSelection
 import com.newapi.ops.ui.state.resolveFrozenTargets
 import com.newapi.ops.ui.state.toggleSelectAll
-import com.newapi.ops.util.formatExpiryUntil
-import com.newapi.ops.util.formatQuota
 import com.newapi.ops.util.shortenServerMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -39,55 +32,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.util.Locale
-
-enum class TokenStatusFilter(val label: String) {
-    All("全部"),
-    Available("可用"),
-    Attention("需注意"),
-    Inactive("已停用"),
-}
-
-enum class TokenSort(val label: String) {
-    Recent("最近使用"),
-    Created("创建时间（新→旧）"),
-    Remain("剩余额度（少→多）"),
-    Used("已用额度（多→少）"),
-    Name("名称"),
-}
-
-data class TokenListItem(
-    val token: Token,
-    val displayName: String,
-    val subtitleText: String,
-    val quotaText: String,
-    val isZeroQuota: Boolean,
-    val usedFraction: Float?,
-    val level: StatusLevel,
-    val accessibilityText: String,
-)
-
-data class TokensState(
-    val paging: PagingState = PagingState(),
-    val isBatchBusy: Boolean = false,
-    val rawTokens: List<Token> = emptyList(),
-    val tokens: List<Token> = emptyList(),
-    val items: List<TokenListItem> = emptyList(),
-    val statusCounts: List<Int>? = null,
-    val snapshotNowSec: Long = System.currentTimeMillis() / 1000L,
-    val query: String = "",
-    val isSearching: Boolean = false,
-    val statusFilter: TokenStatusFilter = TokenStatusFilter.All,
-    val sort: TokenSort = TokenSort.Created,
-    val selectedIds: Set<Long> = emptySet(),
-    val message: UiMessage? = null,
-    val clipboardCopy: ClipboardCopy? = null,
-) {
-    val isSelecting: Boolean
-        get() = selectedIds.isNotEmpty()
-
-    val hasNonDefaultSort: Boolean
-        get() = sort != TokenSort.Created
-}
 
 class TokensViewModel(
     private val container: AppContainer,
@@ -138,7 +82,6 @@ class TokensViewModel(
                 }
         }
     }
-
 
     private fun notifySelfTokenChange() {
         session.notifyTokensChanged()
@@ -223,7 +166,7 @@ class TokensViewModel(
             hasExistingItems = cur.rawTokens.isNotEmpty(),
             updatePaging = { transform -> _state.update { it.copy(paging = transform(it.paging)) } },
             fetchPage = { query, page ->
-                val data = fetchPage(page, query)
+                val data = fetchTokenPage(apis, page, query, PAGE_SIZE)
                 PageBatch(data.items, data.total)
             },
             needMore = { collected ->
@@ -269,7 +212,7 @@ class TokensViewModel(
             retry = retry,
             updatePaging = { transform -> _state.update { it.copy(paging = transform(it.paging)) } },
             fetchPage = { query, page ->
-                val data = fetchPage(page, query)
+                val data = fetchTokenPage(apis, page, query, PAGE_SIZE)
                 PageBatch(data.items, data.total)
             },
             needMore = { added ->
@@ -501,154 +444,6 @@ class TokensViewModel(
 
     fun clearClipboardCopy(id: Long) {
         _state.update { if (it.clipboardCopy?.id == id) it.copy(clipboardCopy = null) else it }
-    }
-
-    private suspend fun fetchPage(page: Int, query: String): TokenPage {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) {
-            return apis.tokenApi.list(page = page, pageSize = PAGE_SIZE)
-        }
-        val looksLikeKey = trimmed.startsWith("sk-", ignoreCase = true)
-        if (looksLikeKey) {
-            val rawKey = trimmed.substring(3).trim()
-            if (rawKey.isEmpty()) {
-                return apis.tokenApi.list(page = page, pageSize = PAGE_SIZE)
-            }
-            val tokenPattern = if ('%' in rawKey) rawKey else "$rawKey%"
-            return try {
-                apis.tokenApi.search(
-                    token = tokenPattern,
-                    page = page,
-                    pageSize = PAGE_SIZE,
-                )
-            } catch (e: ApiException) {
-                if ('%' in tokenPattern && ("exact" in e.message.lowercase(Locale.US) || "%" in e.message)) {
-                    apis.tokenApi.search(token = rawKey, page = page, pageSize = PAGE_SIZE)
-                } else {
-                    throw e
-                }
-            }
-        }
-        val keywordPattern = if ('%' in trimmed) trimmed else "%$trimmed%"
-        return try {
-            apis.tokenApi.search(
-                keyword = keywordPattern,
-                page = page,
-                pageSize = PAGE_SIZE,
-            )
-        } catch (e: ApiException) {
-            if ('%' in keywordPattern && ("exact" in e.message.lowercase(Locale.US) || "%" in e.message)) {
-                apis.tokenApi.search(keyword = trimmed, page = page, pageSize = PAGE_SIZE)
-            } else {
-                throw e
-            }
-        }
-    }
-
-    private fun computeStatusCounts(
-        raw: List<Token>,
-        totalCount: Long,
-        hasMore: Boolean,
-        nowSec: Long,
-    ): List<Int> {
-        val all = if (hasMore) maxOf(totalCount.toInt(), raw.size) else raw.size
-        val avail = raw.count { it.isEffectivelyEnabled(nowSec) }
-        val attn = raw.count { it.needsAttention(nowSec) }
-        val inact = raw.size - avail
-        return listOf(all, avail, attn, inact)
-    }
-
-    private fun filterByStatus(list: List<Token>, filter: TokenStatusFilter, nowSec: Long): List<Token> =
-        when (filter) {
-            TokenStatusFilter.All -> list
-            TokenStatusFilter.Available -> list.filter { it.isEffectivelyEnabled(nowSec) }
-            TokenStatusFilter.Attention -> list.filter { it.needsAttention(nowSec) }
-            TokenStatusFilter.Inactive -> list.filter { !it.isEffectivelyEnabled(nowSec) }
-        }
-
-    private fun applyFilterAndSort(
-        list: List<Token>,
-        filter: TokenStatusFilter,
-        sort: TokenSort,
-        nowSec: Long,
-    ): List<Token> {
-        val filtered = filterByStatus(list, filter, nowSec)
-        return when (sort) {
-            TokenSort.Recent -> filtered.sortedWith(
-                compareByDescending<Token> { it.accessedTime }.thenByDescending { it.id },
-            )
-            TokenSort.Created -> filtered.sortedWith(
-                compareByDescending<Token> { it.createdTime }.thenByDescending { it.id },
-            )
-            TokenSort.Remain -> filtered.sortedWith(
-                compareBy<Token> { if (it.unlimitedQuota) Long.MAX_VALUE else it.remainQuota }
-                    .thenByDescending { it.id },
-            )
-            TokenSort.Used -> filtered.sortedWith(
-                compareByDescending<Token> { it.usedQuota }.thenByDescending { it.id },
-            )
-            TokenSort.Name -> filtered.sortedWith(
-                compareBy<Token> { it.name.lowercase(Locale.getDefault()) }.thenByDescending { it.id },
-            )
-        }
-    }
-
-    private fun buildTokenItems(
-        tokens: List<Token>,
-        siteStatus: SiteStatus?,
-        nowSec: Long,
-        zone: ZoneId,
-    ): List<TokenListItem> = tokens.map { tk ->
-        val displayName = tk.name.ifBlank { "未命名令牌" }
-        val expired = tk.isEffectivelyExpired(nowSec)
-        val exhausted = tk.isEffectivelyExhausted(nowSec)
-        val level = tokenStatusLevel(tk, nowSec)
-        val subtitleText = when {
-            expired -> "已过期"
-            exhausted -> "额度用尽"
-            tk.isDisabled -> "已禁用"
-            else -> formatExpiryUntil(tk.expiredTime, nowSec, zone)
-        }
-        val quotaText = if (tk.unlimitedQuota) {
-            "无限"
-        } else {
-            formatQuota(tk.remainQuota.coerceAtLeast(0L), siteStatus)
-        }
-        val isZeroQuota = !tk.unlimitedQuota && tk.remainQuota <= 0L
-        val usedFraction = if (tk.unlimitedQuota) null else tk.usedFraction
-        val statusWord = when (level) {
-            StatusLevel.Good -> "可用"
-            StatusLevel.Warn -> "需注意"
-            StatusLevel.Off -> "已禁用"
-            StatusLevel.Crit -> if (expired) "已过期" else "额度用尽"
-            else -> tk.statusLabel
-        }
-        val a11y = buildString {
-            append(displayName)
-            append("，")
-            append(statusWord)
-            append("，")
-            if (tk.unlimitedQuota) {
-                append("无限额度")
-            } else {
-                append("剩余 ")
-                append(quotaText)
-            }
-            if (subtitleText != statusWord) {
-                append("，")
-                append(subtitleText)
-            }
-        }
-        TokenListItem(
-            token = tk,
-            displayName = displayName,
-            subtitleText = subtitleText,
-            quotaText = quotaText,
-            isZeroQuota = isZeroQuota,
-            usedFraction = usedFraction,
-            level = level,
-            accessibilityText = a11y,
-        )
     }
 
     companion object {

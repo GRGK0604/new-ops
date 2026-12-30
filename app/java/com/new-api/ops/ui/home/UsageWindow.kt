@@ -6,18 +6,19 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 /** 趋势图一根柱子代表的时长。 */
-enum class BucketUnit(val caption: String) {
-    Hour("按小时"),
-    Day("按天"),
+sealed class BucketUnit(val caption: String) {
+    data object Hour : BucketUnit("按小时")
+    data object Day : BucketUnit("按天")
 
     /** 从时间窗第一天起每 3 天一根：「90 天」正好 30 根整段，柱数与「30 天」相同，没有残缺的首段。 */
-    ThreeDays("每 3 天"),
-    Week("按周"),
-    Month("按月"),
+    data object ThreeDays : BucketUnit("每 3 天")
+    data object Week : BucketUnit("按周")
+    data class Months(val count: Long) : BucketUnit(if (count == 1L) "按月" else "每 $count 个月")
 }
 
 /**
@@ -100,8 +101,18 @@ object UsageWindowResolver {
     }
 
     /** 能让柱数不超过 [MaxBars] 的最细粒度。 */
-    private fun pickUnit(startSec: Long, endSec: Long, zone: ZoneId): BucketUnit =
-        BucketUnit.entries.firstOrNull { bucketStarts(startSec, endSec, it, zone).size <= MaxBars } ?: BucketUnit.Month
+    private fun pickUnit(startSec: Long, endSec: Long, zone: ZoneId): BucketUnit {
+        if ((endSec - startSec) / HourSec < MaxBars) return BucketUnit.Hour
+        val start = Instant.ofEpochSecond(startSec).atZone(zone).toLocalDate()
+        val end = Instant.ofEpochSecond(endSec).atZone(zone).toLocalDate()
+        val days = ChronoUnit.DAYS.between(start, end)
+        if (days < MaxBars) return BucketUnit.Day
+        if (days / 3 < MaxBars) return BucketUnit.ThreeDays
+        val monday = start.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        if (ChronoUnit.WEEKS.between(monday, end) < MaxBars) return BucketUnit.Week
+        val months = ChronoUnit.MONTHS.between(start.withDayOfMonth(1), end.withDayOfMonth(1))
+        return BucketUnit.Months(months / MaxBars + 1)
+    }
 
     private fun bucketStarts(startSec: Long, endSec: Long, unit: BucketUnit, zone: ZoneId): List<Long> {
         if (endSec < startSec) return listOf(startSec)
@@ -115,7 +126,7 @@ object UsageWindowResolver {
         // 「每 3 天」从时间窗第一天起算，其余按日历（周一 / 每月 1 日）对齐。
         val firstPeriod = when (unit) {
             BucketUnit.Week -> startDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-            BucketUnit.Month -> startDate.withDayOfMonth(1)
+            is BucketUnit.Months -> startDate.withDayOfMonth(1)
             else -> startDate
         }
         val starts = ArrayList<Long>()
@@ -125,7 +136,7 @@ object UsageWindowResolver {
             period = when (unit) {
                 BucketUnit.ThreeDays -> period.plusDays(3)
                 BucketUnit.Week -> period.plusWeeks(1)
-                BucketUnit.Month -> period.plusMonths(1)
+                is BucketUnit.Months -> period.plusMonths(unit.count)
                 else -> period.plusDays(1)
             }
         }

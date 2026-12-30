@@ -25,11 +25,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+sealed interface MeDialog {
+    data class Redeem(val code: String = "") : MeDialog
+    data class Profile(val displayName: String) : MeDialog
+    data object Sites : MeDialog
+    data object Logout : MeDialog
+}
+
 data class MeUiState(
     val isRefreshing: Boolean = false,
     val isCheckingIn: Boolean = false,
-    val redeemSheet: SheetSubmitState = SheetSubmitState(),
-    val profileSheet: SheetSubmitState = SheetSubmitState(),
+    val dialog: MeDialog? = null,
+    val sheet: SheetSubmitState = SheetSubmitState(),
     val isLoadingAff: Boolean = false,
     val isLoggingOut: Boolean = false,
     val checkedInToday: Boolean? = null,
@@ -40,11 +47,8 @@ data class MeUiState(
     val message: UiMessage? = null,
     val clipboardCopy: ClipboardCopy? = null,
 ) {
-    val isRedeeming: Boolean
-        get() = redeemSheet.isSubmitting
-
-    val isSavingProfile: Boolean
-        get() = profileSheet.isSubmitting
+    internal fun withDialog(next: MeDialog?): MeUiState =
+        if (sheet.isSubmitting) this else copy(dialog = next, sheet = sheet.clearedError())
 }
 
 class MeViewModel(
@@ -162,23 +166,28 @@ class MeViewModel(
         }
     }
 
-    fun redeemCode(key: String) {
-        val trimmed = key.trim()
+    fun setDialog(dialog: MeDialog?) {
+        _state.update { it.withDialog(dialog) }
+    }
+
+    fun redeemCode() {
+        val current = _state.value
+        if (current.sheet.isSubmitting) return
+        val trimmed = (current.dialog as? MeDialog.Redeem)?.code?.trim() ?: return
         if (trimmed.isEmpty()) {
-            _state.update { it.copy(redeemSheet = it.redeemSheet.failed("请输入兑换码")) }
+            _state.update { it.copy(sheet = it.sheet.failed("请输入兑换码")) }
             return
         }
         val site = container.siteStore.getSite(siteId) ?: return
         val status = container.statusFor(site.id)
-        if (_state.value.isRedeeming) return
+        _state.update { it.copy(sheet = it.sheet.started()) }
         viewModelScope.launch {
-            _state.update { it.copy(redeemSheet = it.redeemSheet.started()) }
             try {
                 session.withSelfWrite {
                     val quota = apis.selfApi.topup(trimmed)
                     refreshBalance("兑换成功，余额 +${formatQuota(quota, status)}")
                 }
-                _state.update { it.copy(redeemSheet = it.redeemSheet.succeeded()) }
+                _state.update { it.copy(sheet = it.sheet.succeeded()) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -188,11 +197,11 @@ class MeViewModel(
                 } else {
                     shortenServerMessage(e.message)
                 }
-                _state.update { it.copy(redeemSheet = it.redeemSheet.failed(msg)) }
+                _state.update { it.copy(sheet = it.sheet.failed(msg)) }
             } catch (e: Exception) {
-                _state.update { it.copy(redeemSheet = it.redeemSheet.failed(shortenServerMessage(e.message ?: "兑换失败"))) }
+                _state.update { it.copy(sheet = it.sheet.failed(shortenServerMessage(e.message ?: "兑换失败"))) }
             } finally {
-                _state.update { it.copy(redeemSheet = it.redeemSheet.idle()) }
+                _state.update { it.copy(sheet = it.sheet.idle()) }
             }
         }
     }
@@ -203,10 +212,6 @@ class MeViewModel(
             container.siteStore.updateUser(siteId, session.sessionVersion, apis.authApi.getSelf())
         }.getOrNull()
         emitMessage(if (updated != null) success else "$success，余额未刷新，请下拉重试")
-    }
-
-    fun clearRedeemError() {
-        _state.update { it.copy(redeemSheet = it.redeemSheet.clearedError()) }
     }
 
     fun copyAffCode() {
@@ -252,36 +257,33 @@ class MeViewModel(
         }
     }
 
-    fun updateDisplayName(newDisplayName: String) {
+    fun updateDisplayName() {
+        val current = _state.value
+        if (current.sheet.isSubmitting) return
+        val trimmed = (current.dialog as? MeDialog.Profile)?.displayName?.trim() ?: return
         val site = container.siteStore.getSite(siteId) ?: return
         val user = site.user ?: return
-        val trimmed = newDisplayName.trim()
         if (trimmed.isEmpty()) {
-            _state.update { it.copy(profileSheet = it.profileSheet.failed("显示名称不能为空")) }
+            _state.update { it.copy(sheet = it.sheet.failed("显示名称不能为空")) }
             return
         }
-        if (_state.value.isSavingProfile) return
+        _state.update { it.copy(sheet = it.sheet.started()) }
         viewModelScope.launch {
-            _state.update { it.copy(profileSheet = it.profileSheet.started()) }
             try {
                 session.withSelfWrite {
                     apis.selfApi.updateDisplayName(user.username, trimmed)
                     container.siteStore.updateDisplayName(site.id, session.sessionVersion, trimmed)
                 }
-                _state.update { it.copy(profileSheet = it.profileSheet.succeeded()) }
+                _state.update { it.copy(sheet = it.sheet.succeeded()) }
                 emitMessage("已更新显示名称为「$trimmed」")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(profileSheet = it.profileSheet.failed(shortenServerMessage(e.message ?: "更新资料失败"))) }
+                _state.update { it.copy(sheet = it.sheet.failed(shortenServerMessage(e.message ?: "更新资料失败"))) }
             } finally {
-                _state.update { it.copy(profileSheet = it.profileSheet.idle()) }
+                _state.update { it.copy(sheet = it.sheet.idle()) }
             }
         }
-    }
-
-    fun clearProfileError() {
-        _state.update { it.copy(profileSheet = it.profileSheet.clearedError()) }
     }
 
     /** 「已切换到…」由 AppShell 统一提示：本 ViewModel 会随旧外壳一起被清掉。 */

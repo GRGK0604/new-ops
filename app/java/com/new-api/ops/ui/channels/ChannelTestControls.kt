@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -101,7 +104,6 @@ internal fun TestControls(
         endpoint.takeIf { it != ChannelTestEndpoint.Auto }?.label,
     ).joinToString("，")
 
-    val chipHeight = FilterBarTokens.ChipHeight
     val pillProgress = animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = Motion.moveTween(Motion.Slow),
@@ -138,26 +140,7 @@ internal fun TestControls(
             TestOptions(expanded, hasModels, model, endpoint, optsAlpha, onPickModel, onPickEndpoint)
         },
     ) { measurables, constraints ->
-        val chipH = chipHeight.roundToPx()
-        val triggerW = TestTriggerWidth.roundToPx().let {
-            if (constraints.hasBoundedWidth) it.coerceAtMost(constraints.maxWidth) else it
-        }
-        val gap = 6.dp.roundToPx()
-        val actionMaxW = if (constraints.hasBoundedWidth) (constraints.maxWidth - triggerW).coerceAtLeast(0) else Constraints.Infinity
-        val optsMaxW = if (constraints.hasBoundedWidth) (constraints.maxWidth - triggerW - gap).coerceAtLeast(0) else Constraints.Infinity
-        val actionPlaceable = measurables[0].measure(Constraints(minWidth = 0, maxWidth = actionMaxW, minHeight = chipH, maxHeight = chipH))
-        val triggerPlaceable = measurables[1].measure(Constraints.fixed(triggerW, chipH))
-        val optsPlaceable = measurables[2].measure(Constraints(minWidth = 0, maxWidth = optsMaxW, minHeight = chipH, maxHeight = chipH))
-        val collapsedW = actionPlaceable.width + triggerW
-        layout(collapsedW, chipH) {
-            if (restAlpha.value > 0.002f) {
-                actionPlaceable.placeRelative(0, 0)
-            }
-            if (expanded || optsAlpha.value > 0.002f) {
-                optsPlaceable.placeRelative(collapsedW - triggerW - gap - optsPlaceable.width, 0)
-            }
-            triggerPlaceable.placeRelative(collapsedW - triggerW, 0)
-        }
+        measureTestControls(measurables, constraints, expanded, restAlpha, optsAlpha)
     }
 }
 
@@ -227,7 +210,7 @@ private fun TestAction(
                 .padding(start = 10.dp, end = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
-        TestLabel(isTesting)
+            TestLabel(isTesting)
         }
         Box(
             modifier = Modifier
@@ -374,5 +357,35 @@ private fun TestOptions(
             style = if (endpoint != ChannelTestEndpoint.Auto) FilterChipStyle.ActiveFilter else FilterChipStyle.Expanded,
             trailingIcon = Icons.Default.KeyboardArrowDown,
         )
+    }
+}
+
+private fun MeasureScope.measureTestControls(
+    measurables: List<Measurable>,
+    constraints: Constraints,
+    expanded: Boolean,
+    restAlpha: State<Float>,
+    optsAlpha: State<Float>,
+): MeasureResult {
+    val chipHeight = FilterBarTokens.ChipHeight
+    val chipH = chipHeight.roundToPx()
+    val triggerW = TestTriggerWidth.roundToPx().let {
+        if (constraints.hasBoundedWidth) it.coerceAtMost(constraints.maxWidth) else it
+    }
+    val gap = 6.dp.roundToPx()
+    val actionMaxW = if (constraints.hasBoundedWidth) (constraints.maxWidth - triggerW).coerceAtLeast(0) else Constraints.Infinity
+    val optsMaxW = if (constraints.hasBoundedWidth) (constraints.maxWidth - triggerW - gap).coerceAtLeast(0) else Constraints.Infinity
+    val actionPlaceable = measurables[0].measure(Constraints(minWidth = 0, maxWidth = actionMaxW, minHeight = chipH, maxHeight = chipH))
+    val triggerPlaceable = measurables[1].measure(Constraints.fixed(triggerW, chipH))
+    val optsPlaceable = measurables[2].measure(Constraints(minWidth = 0, maxWidth = optsMaxW, minHeight = chipH, maxHeight = chipH))
+    val collapsedW = actionPlaceable.width + triggerW
+    return layout(collapsedW, chipH) {
+        if (restAlpha.value > 0.002f) {
+            actionPlaceable.placeRelative(0, 0)
+        }
+        if (expanded || optsAlpha.value > 0.002f) {
+            optsPlaceable.placeRelative(collapsedW - triggerW - gap - optsPlaceable.width, 0)
+        }
+        triggerPlaceable.placeRelative(collapsedW - triggerW, 0)
     }
 }

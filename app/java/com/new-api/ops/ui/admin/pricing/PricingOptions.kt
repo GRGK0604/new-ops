@@ -41,8 +41,13 @@ object PricingKeys {
     const val COMPLETION_RATIO = "CompletionRatio"
     const val MODEL_PRICE = "ModelPrice"
 
-    /** 保存时的写入顺序。 */
-    val ALL = listOf(MODEL_RATIO, COMPLETION_RATIO, MODEL_PRICE)
+    // 先补齐目标计费配置，再移除原价。重读后重试时跳过已经成功的表。
+    fun writes(json: Json, before: PricingTables, after: PricingTables, perCall: Boolean): List<Pair<String, String>> {
+        val order = if (perCall) listOf(MODEL_PRICE, MODEL_RATIO, COMPLETION_RATIO)
+            else listOf(COMPLETION_RATIO, MODEL_RATIO, MODEL_PRICE)
+        return order.filter { before.mapFor(it) != after.mapFor(it) }
+            .map { it to json.encodeToString<Map<String, Double>>(after.mapFor(it).toSortedMap()) }
+    }
 }
 
 fun decodePricingTables(json: Json, options: Map<String, String>): PricingTables {

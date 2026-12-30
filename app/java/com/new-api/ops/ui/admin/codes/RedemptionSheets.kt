@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,15 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
@@ -53,7 +47,6 @@ import com.newapi.ops.util.formatQuota
 import com.newapi.ops.util.quotaCurrencySymbol
 import com.newapi.ops.util.quotaCurrencyUnitLabel
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RedemptionDetailSheet(
     item: Redemption,
@@ -81,7 +74,7 @@ internal fun RedemptionDetailSheet(
         title = item.name.ifBlank { "兑换码 #${item.id}" },
         subtitle = sub,
     ) {
-        SubmitStateEffect(submitState, onClearError = {})
+        SubmitStateEffect(submitState)
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
                 modifier = Modifier
@@ -96,23 +89,7 @@ internal fun RedemptionDetailSheet(
                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 )
             }
-            if (item.expiredTime > 0L || item.redeemedTime > 0L) {
-                val meta = buildString {
-                    if (item.expiredTime > 0L) {
-                        append("过期时间：${formatDateTime(item.expiredTime, includeYear = true)}")
-                    }
-                    if (item.redeemedTime > 0L) {
-                        if (isNotEmpty()) append("\n")
-                        append("兑换时间：${formatDateTime(item.redeemedTime, includeYear = true)}")
-                        if (item.usedUserId > 0L) append("（用户 #${item.usedUserId}）")
-                    }
-                }
-                Text(
-                    text = meta,
-                    color = colors.ink2,
-                    style = MaterialTheme.typography.labelSmall.tabular(),
-                )
-            }
+            RedemptionTimes(item)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -143,23 +120,26 @@ internal fun RedemptionDetailSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+data class CodeDraft(
+    val name: String = "活动兑换码",
+    val count: Int = 5,
+    val amountText: String = "10",
+    val expiryIndex: Int = 0,
+    val error: String? = null,
+)
+
 @Composable
 internal fun CreateRedemptionSheet(
+    draft: CodeDraft,
     status: SiteStatus?,
     submitState: SheetSubmitState,
-    onClearServerError: () -> Unit,
+    onChange: (CodeDraft) -> Unit,
     onSubmit: (name: String, count: Int, quota: Long, expiredTime: Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    var name by remember { mutableStateOf("活动兑换码") }
-    var count by remember { mutableIntStateOf(5) }
-    var amountText by remember { mutableStateOf("10") }
-    var expiryIndex by remember { mutableIntStateOf(0) }
-    var error by remember { mutableStateOf<String?>(null) }
     val isCreating = submitState.isSubmitting
-    val displayError = error ?: submitState.error
+    val displayError = draft.error ?: submitState.error
 
     val expiryPresets = listOf(
         "永不过期" to 0L,
@@ -178,113 +158,125 @@ internal fun CreateRedemptionSheet(
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
+        dismissEnabled = !isCreating,
         title = "批量生成兑换码",
     ) {
-        SubmitStateEffect(submitState, onClearError = onClearServerError)
+        SubmitStateEffect(submitState)
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            FormTextField(
-                value = name,
-                onValueChange = {
-                    if (it.length <= 20) name = it
-                    error = null
-                    onClearServerError()
-                },
-                label = "名称（1–20 字）",
-                placeholder = "例如 活动兑换码",
+            RedemptionFields(draft, status, isCreating, quickAmounts, symbol, expiryPresets, onChange)
+            displayError?.let { Text(it, color = colors.crit, style = FormHintStyle) }
+            RedemptionSubmitAction(draft, status, isCreating, expiryPresets, onChange, onSubmit)
+        }
+    }
+}
+
+@Composable
+private fun RedemptionFields(
+    draft: CodeDraft,
+    status: SiteStatus?,
+    isCreating: Boolean,
+    quickAmounts: List<Int>,
+    symbol: String,
+    expiryPresets: List<Pair<String, Long>>,
+    onChange: (CodeDraft) -> Unit,
+) {
+    FormTextField(
+        value = draft.name,
+        onValueChange = { if (it.length <= 20) onChange(draft.copy(name = it, error = null)) },
+        label = "名称（1–20 字）", placeholder = "例如 活动兑换码", enabled = !isCreating,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+    )
+    FormTextField(
+        value = draft.amountText,
+        onValueChange = { onChange(draft.copy(amountText = it, error = null)) },
+        label = "单个面额（${quotaCurrencyUnitLabel(status)}）", placeholder = "10", enabled = !isCreating,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        quickAmounts.forEach { value ->
+            SelectableChip(
+                label = if (symbol.isNotEmpty()) "$symbol$value" else formatNumber(value.toLong()),
+                selected = draft.amountText.trim().toDoubleOrNull() == value.toDouble(),
                 enabled = !isCreating,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            )
-            FormTextField(
-                value = amountText,
-                onValueChange = {
-                    amountText = it
-                    error = null
-                    onClearServerError()
-                },
-                label = "单个面额（${quotaCurrencyUnitLabel(status)}）",
-                placeholder = "10",
-                enabled = !isCreating,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal,
-                    imeAction = ImeAction.Done,
-                ),
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                quickAmounts.forEach { v ->
-                    val label = if (symbol.isNotEmpty()) "$symbol$v" else formatNumber(v.toLong())
-                    SelectableChip(
-                        label = label,
-                        selected = amountText.trim().toDoubleOrNull() == v.toDouble(),
-                        enabled = !isCreating,
-                        onClick = {
-                            amountText = v.toString()
-                            error = null
-                        },
-                    )
-                }
-            }
-
-            Column {
-                FieldLabel("生成数量（1–100）")
-                Stepper(
-                    value = count,
-                    onValueChange = { count = it },
-                    minValue = 1,
-                    maxValue = 100,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            Column {
-                FieldLabel("有效期")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    expiryPresets.forEachIndexed { idx, (label, _) ->
-                        SelectableChip(
-                            label = label,
-                            selected = idx == expiryIndex,
-                            enabled = !isCreating,
-                            onClick = { expiryIndex = idx },
-                        )
-                    }
-                }
-            }
-
-            if (displayError != null) {
-                Text(
-                    text = displayError,
-                    color = colors.crit,
-                    style = FormHintStyle,
-                )
-            }
-
-            Spacer(Modifier.height(4.dp))
-            AppPrimaryButton(
-                text = if (isCreating) "生成中…" else "生成 $count 个兑换码",
-                loading = isCreating,
-                onClick = {
-                    val n = name.trim()
-                    val amt = amountText.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
-                    val quota = amt?.let { displayAmountToQuotaOrNull(it, status) }
-                    when {
-                        n.isEmpty() || n.length > 20 -> error = "名称长度需为 1–20 个字符"
-                        amt == null || amt <= 0.0 -> error = "请输入大于 0 的面额"
-                        quota == null -> error = "面额过大，请调小后再试"
-                        quota <= 0L -> error = "请输入大于 0 的面额"
-                        else -> {
-                            val offset = expiryPresets[expiryIndex].second
-                            val exp = if (offset > 0L) (System.currentTimeMillis() / 1000L) + offset else 0L
-                            onSubmit(n, count, quota, exp)
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
+                onClick = { onChange(draft.copy(amountText = value.toString(), error = null)) },
             )
         }
+    }
+    Column {
+        FieldLabel("生成数量（1–100）")
+        Stepper(
+            value = draft.count,
+            onValueChange = { onChange(draft.copy(count = it, error = null)) },
+            minValue = if (isCreating) draft.count else 1,
+            maxValue = if (isCreating) draft.count else 100,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    Column {
+        FieldLabel("有效期")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            expiryPresets.forEachIndexed { index, (label, _) ->
+                SelectableChip(
+                    label = label,
+                    selected = index == draft.expiryIndex,
+                    enabled = !isCreating,
+                    onClick = { onChange(draft.copy(expiryIndex = index, error = null)) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RedemptionSubmitAction(
+    draft: CodeDraft,
+    status: SiteStatus?,
+    isCreating: Boolean,
+    expiryPresets: List<Pair<String, Long>>,
+    onChange: (CodeDraft) -> Unit,
+    onSubmit: (String, Int, Long, Long) -> Unit,
+) {
+    Spacer(Modifier.height(4.dp))
+    AppPrimaryButton(
+        text = if (isCreating) "生成中…" else "生成 ${draft.count} 个兑换码",
+        loading = isCreating,
+        onClick = {
+            val name = draft.name.trim()
+            val amount = draft.amountText.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+            val quota = amount?.let { displayAmountToQuotaOrNull(it, status) }
+            when {
+                name.isEmpty() || name.length > 20 -> onChange(draft.copy(error = "名称长度需为 1–20 个字符"))
+                amount == null || amount <= 0.0 -> onChange(draft.copy(error = "请输入大于 0 的面额"))
+                quota == null -> onChange(draft.copy(error = "面额过大，请调小后再试"))
+                quota <= 0L -> onChange(draft.copy(error = "请输入大于 0 的面额"))
+                else -> {
+                    val offset = expiryPresets[draft.expiryIndex].second
+                    val expiry = if (offset > 0L) System.currentTimeMillis() / 1000L + offset else 0L
+                    onSubmit(name, draft.count, quota, expiry)
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun RedemptionTimes(item: Redemption) {
+    if (item.expiredTime > 0L || item.redeemedTime > 0L) {
+        val meta = buildString {
+            if (item.expiredTime > 0L) {
+                append("过期时间：${formatDateTime(item.expiredTime, includeYear = true)}")
+            }
+            if (item.redeemedTime > 0L) {
+                if (isNotEmpty()) append("\n")
+                append("兑换时间：${formatDateTime(item.redeemedTime, includeYear = true)}")
+                if (item.usedUserId > 0L) append("（用户 #${item.usedUserId}）")
+            }
+        }
+        Text(
+            text = meta,
+            color = AppTheme.colors.ink2,
+            style = MaterialTheme.typography.labelSmall.tabular(),
+        )
     }
 }

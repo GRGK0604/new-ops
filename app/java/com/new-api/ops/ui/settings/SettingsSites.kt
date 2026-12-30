@@ -14,29 +14,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.newapi.ops.data.model.Site
 import com.newapi.ops.ui.components.ConfirmDialog
 import com.newapi.ops.ui.components.SectionLabel
-import com.newapi.ops.ui.components.SiteAvatar
-import com.newapi.ops.ui.components.SiteRowLabels
+import com.newapi.ops.ui.components.SiteRow
 import com.newapi.ops.ui.components.animateListItem
 import com.newapi.ops.ui.components.bleedHorizontally
-import com.newapi.ops.ui.components.siteSubtitle
 import com.newapi.ops.ui.theme.AppTheme
 
 internal fun LazyListScope.siteSettings(
@@ -71,12 +64,12 @@ internal fun LazyListScope.siteSettings(
             } else {
                 site.id == currentSiteId && site.isLoggedIn
             }
-            SettingsSiteRow(
+            SiteRow(
                 site = site,
                 isCurrent = isHighlighted,
                 onSelect = { onSelectSite(site) },
                 onDelete = { onDelete(site.id) },
-                modifier = Modifier.animateListItem(this).padding(vertical = 2.dp),
+                modifier = Modifier.animateListItem(this).padding(vertical = 2.dp).bleedHorizontally(12.dp),
             )
         }
     }
@@ -114,56 +107,6 @@ internal fun ConfirmSiteRemoval(
             },
             onDismiss = onDismiss,
         )
-    }
-}
-
-@Composable
-private fun SettingsSiteRow(
-    site: Site,
-    isCurrent: Boolean,
-    onSelect: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = AppTheme.colors
-    Row(
-        modifier = modifier
-            .bleedHorizontally(12.dp)
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (isCurrent) colors.bg2 else Color.Transparent)
-            .clickable(onClick = onSelect)
-            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SiteAvatar(initial = site.initial, highlighted = isCurrent, size = 34.dp)
-        SiteRowLabels(
-            title = site.name,
-            subtitle = siteSubtitle(site),
-            titleStyle = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-            subtitleStyle = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.weight(1f),
-        )
-        if (isCurrent) {
-            Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = "当前站点",
-                tint = colors.primary,
-                modifier = Modifier
-                    .padding(end = 2.dp)
-                    .size(19.dp),
-            )
-        }
-        IconButton(onClick = onDelete) {
-            Icon(
-                imageVector = Icons.Outlined.Delete,
-                contentDescription = "删除站点 ${site.name}",
-                tint = colors.ink3,
-                modifier = Modifier.size(19.dp),
-            )
-        }
     }
 }
 

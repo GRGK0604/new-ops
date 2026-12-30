@@ -149,9 +149,12 @@ object UsageAggregator {
                 date.format(monthDayFmt) to
                     "${UsageWindowResolver.dayWord(date, today)} – ${UsageWindowResolver.dayWord(last, today)}"
             }
-            BucketUnit.Month -> {
+            is BucketUnit.Months -> {
                 val axis = if (crossesYear) "${date.year % 100}/${date.monthValue}" else "${date.monthValue}月"
-                axis to "${date.year} 年 ${date.monthValue} 月"
+                val last = Instant.ofEpochSecond(nextStart?.minus(1) ?: window.endSec).atZone(zone)
+                val firstMonth = "${date.year} 年 ${date.monthValue} 月"
+                val lastMonth = "${last.year} 年 ${last.monthValue} 月"
+                axis to if (firstMonth == lastMonth) firstMonth else "$firstMonth – $lastMonth"
             }
         }
     }

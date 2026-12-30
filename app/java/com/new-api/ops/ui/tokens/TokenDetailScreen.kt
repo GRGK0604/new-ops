@@ -1,12 +1,6 @@
 package com.newapi.ops.ui.tokens
 
-import com.newapi.ops.ui.components.LocalListEnter
-import com.newapi.ops.ui.components.RefreshableContent
-import com.newapi.ops.ui.components.SkeletonDetail
-import com.newapi.ops.ui.components.SubPageScaffold
-import com.newapi.ops.ui.components.staggerIn
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -16,6 +10,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -29,7 +24,6 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,8 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
@@ -59,12 +53,18 @@ import com.newapi.ops.ui.components.DetailButtonRow
 import com.newapi.ops.ui.components.DetailHeader
 import com.newapi.ops.ui.components.DetailKeyValueList
 import com.newapi.ops.ui.components.DetailMenu
+import com.newapi.ops.ui.components.ListEnterAnimation
+import com.newapi.ops.ui.components.LocalListEnter
 import com.newapi.ops.ui.components.MenuRow
 import com.newapi.ops.ui.components.MessageEffect
 import com.newapi.ops.ui.components.NoteBox
 import com.newapi.ops.ui.components.PillButton
+import com.newapi.ops.ui.components.RefreshableContent
+import com.newapi.ops.ui.components.SkeletonDetail
 import com.newapi.ops.ui.components.SubBarIconButton
+import com.newapi.ops.ui.components.SubPageScaffold
 import com.newapi.ops.ui.components.rememberIsScrolled
+import com.newapi.ops.ui.components.staggerIn
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.MonoTextStyle
 import com.newapi.ops.util.formatDateTime
@@ -73,7 +73,6 @@ import com.newapi.ops.util.formatQuota
 import com.newapi.ops.util.formatRelativeTime
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TokenDetailScreen(
     container: AppContainer,
@@ -92,37 +91,22 @@ fun TokenDetailScreen(
     )
     val uiState by viewModel.state.collectAsStateWithLifecycle()
     val statuses by viewModel.statuses.collectAsStateWithLifecycle()
-    val tokenRevision by viewModel.tokenRevision.collectAsStateWithLifecycle()
 
-    val colors = AppTheme.colors
     val listState = rememberLazyListState()
     val scrolled = listState.rememberIsScrolled()
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val siteStatus = statuses[session.siteId]
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    LaunchedEffect(tokenRevision) {
-        viewModel.onRevisionChanged(tokenRevision)
-    }
-
-    LaunchedEffect(uiState.editRequested) {
-        if (uiState.editRequested) {
-            viewModel.consumeEditRequest()
-            onEdit(tokenId)
-        }
-    }
-
-    LaunchedEffect(uiState.deleted) {
-        if (uiState.deleted) {
-            val name = uiState.token?.name?.ifBlank { "令牌 #$tokenId" } ?: "令牌 #$tokenId"
-            onShowMessage("已删除「$name」")
-            onBack()
-        }
-    }
-
-    ClipboardEffect(uiState.clipboardCopy, snackbarHostState, viewModel::clearClipboardCopy)
-    MessageEffect(uiState.message, snackbarHostState, viewModel::clearMessage, viewModel::onMessageAction)
+    TokenDetailEffects(
+        uiState,
+        viewModel,
+        tokenId,
+        onEdit,
+        onShowMessage,
+        onBack,
+        snackbarHostState,
+    )
 
     SubPageScaffold(
         title = "令牌详情",
@@ -151,142 +135,12 @@ fun TokenDetailScreen(
             modifier = Modifier.padding(innerPadding),
             skeleton = { exit -> SkeletonDetail(modifier = Modifier.padding(horizontal = 16.dp), exit = exit) },
         ) {
-            val enter = LocalListEnter.current
-            val tk = uiState.token ?: return@RefreshableContent
-            val lifecycle = LocalLifecycleOwner.current.lifecycle
-            var nowSec by remember(tk) { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
-            LaunchedEffect(lifecycle, tk) {
-                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                    // 相对时间按分钟刷新，最后一分钟精确等到过期时刻。
-                    while (true) {
-                        val nowMs = System.currentTimeMillis()
-                        nowSec = nowMs / 1000L
-                        val remaining = tk.expiredTime - nowSec
-                        delay(if (remaining in 1L..60L) remaining * 1000L - nowMs % 1000L else 60_000L)
-                    }
-                }
-            }
-            val info = remember(tk, siteStatus, nowSec) { TokenDetailInfo.from(tk, siteStatus, nowSec) }
-            val enabled = tk.isEffectivelyEnabled(nowSec)
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp + navBarBottom),
-            ) {
-                item(key = "header", contentType = "header") {
-                    DetailHeader(
-                        title = info.title,
-                        status = info.status,
-                        level = info.level,
-                        modifier = Modifier.staggerIn(enter, 0),
-                    )
-                }
-
-                if (info.alert != null) {
-                    item(key = "alert_note", contentType = "note") {
-                        NoteBox(
-                            title = info.alert.first,
-                            text = info.alert.second,
-                            icon = Icons.Outlined.ErrorOutline,
-                            modifier = Modifier.staggerIn(enter, 1).padding(bottom = 16.dp),
-                        )
-                    }
-                }
-
-                item(key = "keybox", contentType = "keybox") {
-                    val fullKey = uiState.fullKey
-                    val shownKey = if (uiState.isKeyRevealed && !fullKey.isNullOrBlank()) {
-                        fullKey
-                    } else {
-                        tk.displayMaskedKey
-                    }
-                    SelectionContainer(modifier = Modifier.staggerIn(enter, 1)) {
-                        Text(
-                            text = shownKey.ifBlank { "sk-***" },
-                            color = colors.ink,
-                            style = KeyBoxStyle,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.bg2)
-                                .padding(14.dp),
-                        )
-                    }
-                    DetailButtonRow(modifier = Modifier.staggerIn(enter, 1)) {
-                        PillButton(
-                            text = if (uiState.isCopyingKey) "获取中" else "复制 Key",
-                            icon = Icons.Outlined.ContentCopy,
-                            primary = true,
-                            loading = uiState.isCopyingKey,
-                            onClick = viewModel::copyKey,
-                            modifier = Modifier.weight(1f),
-                        )
-                        PillButton(
-                            text = if (uiState.isKeyRevealed) "隐藏" else "显示",
-                            icon = if (uiState.isKeyRevealed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            loading = uiState.isRevealingKey,
-                            onClick = viewModel::toggleRevealKey,
-                            contentDescription = if (uiState.isKeyRevealed) "隐藏 Key" else "显示完整 Key",
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                item(key = "details", contentType = "details") {
-                    DetailKeyValueList(rows = info.rows, modifier = Modifier.staggerIn(enter, 2).padding(bottom = 28.dp))
-                }
-
-                item(key = "menu_actions", contentType = "menu") {
-                    DetailMenu(modifier = Modifier.staggerIn(enter, 3)) {
-                        MenuRow(
-                            title = "使用日志",
-                            icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                            showChevron = true,
-                            onClick = { onViewLogs(tk.name) },
-                        )
-                        MenuRow(
-                            title = if (enabled) "禁用令牌" else "启用令牌",
-                            icon = Icons.Outlined.PowerSettingsNew,
-                            onClick = viewModel::toggleStatus,
-                            trailing = if (uiState.isToggling) {
-                                {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = colors.primary,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                        )
-                        MenuRow(
-                            title = "删除令牌",
-                            icon = Icons.Outlined.Delete,
-                            danger = true,
-                            onClick = { showDeleteConfirm = true },
-                        )
-                    }
-                }
-            }
+            TokenDetails(uiState, viewModel, siteStatus, listState, onViewLogs) { showDeleteConfirm = true }
         }
     }
 
     if (showDeleteConfirm) {
-        val name = uiState.token?.name?.ifBlank { "该令牌" } ?: "该令牌"
-        ConfirmDialog(
-            title = "删除令牌？",
-            message = "使用「$name」的应用会立即无法调用，且不能撤销。",
-            confirmText = "删除",
-            danger = true,
-            onConfirm = {
-                showDeleteConfirm = false
-                viewModel.deleteToken()
-            },
-            onDismiss = { showDeleteConfirm = false },
-        )
+        DeleteTokenDialog(uiState.token, viewModel::deleteToken) { showDeleteConfirm = false }
     }
 }
 
@@ -343,4 +197,211 @@ private class TokenDetailInfo(
             )
         }
     }
+}
+
+@Composable
+private fun TokenKeyBox(
+    uiState: TokenDetailState,
+    viewModel: TokenDetailViewModel,
+    tk: Token,
+    enter: ListEnterAnimation?,
+) {
+    val colors = AppTheme.colors
+    val fullKey = uiState.fullKey
+    val shownKey = if (uiState.isKeyRevealed && !fullKey.isNullOrBlank()) {
+        fullKey
+    } else {
+        tk.displayMaskedKey
+    }
+    SelectionContainer(modifier = Modifier.staggerIn(enter, 1)) {
+        Text(
+            text = shownKey.ifBlank { "sk-***" },
+            color = colors.ink,
+            style = KeyBoxStyle,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.bg2)
+                .padding(14.dp),
+        )
+    }
+    DetailButtonRow(modifier = Modifier.staggerIn(enter, 1)) {
+        PillButton(
+            text = if (uiState.isCopyingKey) "获取中" else "复制 Key",
+            icon = Icons.Outlined.ContentCopy,
+            primary = true,
+            loading = uiState.isCopyingKey,
+            onClick = viewModel::copyKey,
+            modifier = Modifier.weight(1f),
+        )
+        PillButton(
+            text = if (uiState.isKeyRevealed) "隐藏" else "显示",
+            icon = if (uiState.isKeyRevealed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+            loading = uiState.isRevealingKey,
+            onClick = viewModel::toggleRevealKey,
+            contentDescription = if (uiState.isKeyRevealed) "隐藏 Key" else "显示完整 Key",
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun TokenMenu(
+    uiState: TokenDetailState,
+    viewModel: TokenDetailViewModel,
+    tk: Token,
+    enter: ListEnterAnimation?,
+    enabled: Boolean,
+    onViewLogs: (String) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    DetailMenu(modifier = Modifier.staggerIn(enter, 3)) {
+        MenuRow(
+            title = "使用日志",
+            icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+            showChevron = true,
+            onClick = { onViewLogs(tk.name) },
+        )
+        MenuRow(
+            title = if (enabled) "禁用令牌" else "启用令牌",
+            icon = Icons.Outlined.PowerSettingsNew,
+            onClick = viewModel::toggleStatus,
+            trailing = if (uiState.isToggling) {
+                {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary,
+                    )
+                }
+            } else {
+                null
+            },
+        )
+        MenuRow(
+            title = "删除令牌",
+            icon = Icons.Outlined.Delete,
+            danger = true,
+            onClick = onDelete,
+        )
+    }
+}
+
+@Composable
+private fun TokenDetails(
+    uiState: TokenDetailState,
+    viewModel: TokenDetailViewModel,
+    siteStatus: SiteStatus?,
+    listState: LazyListState,
+    onViewLogs: (String) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val enter = LocalListEnter.current
+    val tk = uiState.token ?: return
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var nowSec by remember(tk) { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+    LaunchedEffect(lifecycle, tk) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // 相对时间按分钟刷新，最后一分钟精确等到过期时刻。
+            while (true) {
+                val nowMs = System.currentTimeMillis()
+                nowSec = nowMs / 1000L
+                val remaining = tk.expiredTime - nowSec
+                delay(if (remaining in 1L..60L) remaining * 1000L - nowMs % 1000L else 60_000L)
+            }
+        }
+    }
+    val info = remember(tk, siteStatus, nowSec) { TokenDetailInfo.from(tk, siteStatus, nowSec) }
+    val enabled = tk.isEffectivelyEnabled(nowSec)
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp + navBarBottom),
+    ) {
+        item(key = "header", contentType = "header") {
+            DetailHeader(
+                title = info.title,
+                status = info.status,
+                level = info.level,
+                modifier = Modifier.staggerIn(enter, 0),
+            )
+        }
+
+        if (info.alert != null) {
+            item(key = "alert_note", contentType = "note") {
+                NoteBox(
+                    title = info.alert.first,
+                    text = info.alert.second,
+                    icon = Icons.Outlined.ErrorOutline,
+                    modifier = Modifier.staggerIn(enter, 1).padding(bottom = 16.dp),
+                )
+            }
+        }
+
+        item(key = "keybox", contentType = "keybox") {
+            TokenKeyBox(uiState, viewModel, tk, enter)
+        }
+
+        item(key = "details", contentType = "details") {
+            DetailKeyValueList(rows = info.rows, modifier = Modifier.staggerIn(enter, 2).padding(bottom = 28.dp))
+        }
+
+        item(key = "menu_actions", contentType = "menu") {
+            TokenMenu(uiState, viewModel, tk, enter, enabled, onViewLogs, onDelete)
+        }
+    }
+}
+
+@Composable
+private fun TokenDetailEffects(
+    uiState: TokenDetailState,
+    viewModel: TokenDetailViewModel,
+    tokenId: Long,
+    onEdit: (Long) -> Unit,
+    onShowMessage: (String) -> Unit,
+    onBack: () -> Unit,
+    snackbarHostState: SnackbarHostState,
+) {
+    val tokenRevision by viewModel.tokenRevision.collectAsStateWithLifecycle()
+    LaunchedEffect(tokenRevision) {
+        viewModel.onRevisionChanged(tokenRevision)
+    }
+
+    LaunchedEffect(uiState.editRequested) {
+        if (uiState.editRequested) {
+            viewModel.consumeEditRequest()
+            onEdit(tokenId)
+        }
+    }
+
+    LaunchedEffect(uiState.deleted) {
+        if (uiState.deleted) {
+            val name = uiState.token?.name?.ifBlank { "令牌 #$tokenId" } ?: "令牌 #$tokenId"
+            onShowMessage("已删除「$name」")
+            onBack()
+        }
+    }
+
+    ClipboardEffect(uiState.clipboardCopy, snackbarHostState, viewModel::clearClipboardCopy)
+    MessageEffect(uiState.message, snackbarHostState, viewModel::clearMessage, viewModel::onMessageAction)
+}
+
+@Composable
+private fun DeleteTokenDialog(token: Token?, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    val name = token?.name?.ifBlank { "该令牌" } ?: "该令牌"
+    ConfirmDialog(
+        title = "删除令牌？",
+        message = "使用「$name」的应用会立即无法调用，且不能撤销。",
+        confirmText = "删除",
+        danger = true,
+        onConfirm = {
+            onDismiss()
+            onDelete()
+        },
+        onDismiss = onDismiss,
+    )
 }

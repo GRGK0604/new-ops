@@ -140,215 +140,9 @@ private data class AccentSpec(
  * 其余预设保留相同的语义状态色（good/warn/slow/crit/off）与图表系列色（s1~s6），只替换主色与中性面微染色。
  */
 fun appColorsFor(themeColor: ThemeColor, darkTheme: Boolean): AppColors {
-    val spec = when (themeColor) {
-        ThemeColor.TEAL -> return if (darkTheme) DarkAppColors else LightAppColors
-        ThemeColor.BLUE -> if (darkTheme) {
-            AccentSpec(
-                tintSeed = Color(0xFF1B5FA7),
-                primary = Color(0xFFA5C8FF),
-                onPrimary = Color(0xFF00315F),
-                primarySoft = Color(0xFF1F3859),
-                onPrimarySoft = Color(0xFFD4E3FF),
-                inversePrimary = Color(0xFF1B5FA7),
-            )
-        } else {
-            AccentSpec(
-                tintSeed = Color(0xFF1B5FA7),
-                primary = Color(0xFF1B5FA7),
-                onPrimary = Color(0xFFFFFFFF),
-                primarySoft = Color(0xFFD4E3FF),
-                onPrimarySoft = Color(0xFF001C3A),
-                inversePrimary = Color(0xFFA5C8FF),
-            )
-        }
-        ThemeColor.INDIGO -> if (darkTheme) {
-            AccentSpec(
-                tintSeed = Color(0xFF4355B9),
-                primary = Color(0xFFBAC3FF),
-                onPrimary = Color(0xFF122382),
-                primarySoft = Color(0xFF28315E),
-                onPrimarySoft = Color(0xFFDEE0FF),
-                inversePrimary = Color(0xFF4355B9),
-            )
-        } else {
-            AccentSpec(
-                tintSeed = Color(0xFF4355B9),
-                primary = Color(0xFF4355B9),
-                onPrimary = Color(0xFFFFFFFF),
-                primarySoft = Color(0xFFDEE0FF),
-                onPrimarySoft = Color(0xFF00105C),
-                inversePrimary = Color(0xFFBAC3FF),
-            )
-        }
-        ThemeColor.PURPLE -> if (darkTheme) {
-            AccentSpec(
-                tintSeed = Color(0xFF6750A4),
-                primary = Color(0xFFD0BCFF),
-                onPrimary = Color(0xFF381E72),
-                primarySoft = Color(0xFF382B54),
-                onPrimarySoft = Color(0xFFEADDFF),
-                inversePrimary = Color(0xFF6750A4),
-            )
-        } else {
-            AccentSpec(
-                tintSeed = Color(0xFF6750A4),
-                primary = Color(0xFF6750A4),
-                onPrimary = Color(0xFFFFFFFF),
-                primarySoft = Color(0xFFEADDFF),
-                onPrimarySoft = Color(0xFF21005D),
-                inversePrimary = Color(0xFFD0BCFF),
-            )
-        }
-        ThemeColor.ROSE -> if (darkTheme) {
-            AccentSpec(
-                tintSeed = Color(0xFF984061),
-                primary = Color(0xFFFFB1C8),
-                onPrimary = Color(0xFF5E1133),
-                primarySoft = Color(0xFF4D2434),
-                onPrimarySoft = Color(0xFFFFD9E2),
-                inversePrimary = Color(0xFF984061),
-            )
-        } else {
-            AccentSpec(
-                tintSeed = Color(0xFF984061),
-                primary = Color(0xFF984061),
-                onPrimary = Color(0xFFFFFFFF),
-                primarySoft = Color(0xFFFFD9E2),
-                onPrimarySoft = Color(0xFF3E001D),
-                inversePrimary = Color(0xFFFFB1C8),
-            )
-        }
-        ThemeColor.ORANGE -> if (darkTheme) {
-            AccentSpec(
-                tintSeed = Color(0xFF8B5000),
-                primary = Color(0xFFFFB870),
-                onPrimary = Color(0xFF4A2800),
-                primarySoft = Color(0xFF4A3119),
-                onPrimarySoft = Color(0xFFFFDCBE),
-                inversePrimary = Color(0xFF8B5000),
-            )
-        } else {
-            AccentSpec(
-                tintSeed = Color(0xFF8B5000),
-                primary = Color(0xFF8B5000),
-                onPrimary = Color(0xFFFFFFFF),
-                primarySoft = Color(0xFFFFDCBE),
-                onPrimarySoft = Color(0xFF2C1600),
-                inversePrimary = Color(0xFFFFB870),
-            )
-        }
-        ThemeColor.GREEN -> if (darkTheme) {
-            AccentSpec(
-                tintSeed = Color(0xFF2E6A44),
-                primary = Color(0xFF96D5A6),
-                onPrimary = Color(0xFF00391C),
-                primarySoft = Color(0xFF1F3D2A),
-                onPrimarySoft = Color(0xFFB1F1C1),
-                inversePrimary = Color(0xFF2E6A44),
-            )
-        } else {
-            AccentSpec(
-                tintSeed = Color(0xFF2E6A44),
-                primary = Color(0xFF2E6A44),
-                onPrimary = Color(0xFFFFFFFF),
-                primarySoft = Color(0xFFB1F1C1),
-                onPrimarySoft = Color(0xFF00210E),
-                inversePrimary = Color(0xFF96D5A6),
-            )
-        }
-        ThemeColor.SLATE -> if (darkTheme) {
-            AccentSpec(
-                tintSeed = Color(0xFF3F5B6B),
-                primary = Color(0xFFAECBD9),
-                onPrimary = Color(0xFF17313F),
-                primarySoft = Color(0xFF253742),
-                onPrimarySoft = Color(0xFFD2E5F2),
-                inversePrimary = Color(0xFF3F5B6B),
-            )
-        } else {
-            AccentSpec(
-                tintSeed = Color(0xFF3F5B6B),
-                primary = Color(0xFF3F5B6B),
-                onPrimary = Color(0xFFFFFFFF),
-                primarySoft = Color(0xFFD2E5F2),
-                onPrimarySoft = Color(0xFF0B1F2A),
-                inversePrimary = Color(0xFFAECBD9),
-            )
-        }
-    }
     val base = if (darkTheme) DarkAppColors else LightAppColors
-    val seed = spec.tintSeed
-    val bg: Color
-    val bg2: Color
-    val bg3: Color
-    val raised: Color
-    val line: Color
-    val lineStrong: Color
-    val ink: Color
-    val ink2: Color
-    val ink3: Color
-    val inverse: Color
-    val onInverse: Color
-    val sk: Color
-    val skHi: Color
-    val glass: Color
-    val glassLine: Color
-    if (darkTheme) {
-        bg = lerp(Color(0xFF111111), seed, 0.03f)
-        bg2 = lerp(Color(0xFF1B1B1B), seed, 0.045f)
-        bg3 = lerp(Color(0xFF252525), seed, 0.055f)
-        raised = lerp(Color(0xFF2E2E2E), seed, 0.06f)
-        line = lerp(Color(0xFF2A2A2A), seed, 0.055f)
-        lineStrong = lerp(Color(0xFF444444), seed, 0.065f)
-        ink = lerp(Color(0xFFE4E4E4), seed, 0.04f)
-        ink2 = lerp(Color(0xFFA9A9A9), seed, 0.055f)
-        ink3 = lerp(Color(0xFF737373), seed, 0.05f)
-        inverse = ink
-        onInverse = lerp(Color(0xFF2E2E2E), seed, 0.06f)
-        sk = lerp(bg, bg2, 0.85f)
-        skHi = lerp(bg2, bg3, 0.85f)
-        glass = lerp(bg2, bg3, 0.5f).copy(alpha = 0.58f)
-        glassLine = ink.copy(alpha = 0.10f)
-    } else {
-        bg = lerp(Color(0xFFFBFBFB), seed, 0.02f)
-        bg2 = lerp(Color(0xFFF1F1F1), seed, 0.032f)
-        bg3 = lerp(Color(0xFFE7E7E7), seed, 0.042f)
-        raised = Color(0xFFFFFFFF)
-        line = lerp(Color(0xFFE0E0E0), seed, 0.042f)
-        lineStrong = lerp(Color(0xFFC3C3C3), seed, 0.055f)
-        ink = lerp(Color(0xFF1A1A1A), seed, 0.06f)
-        ink2 = lerp(Color(0xFF5A5A5A), seed, 0.07f)
-        ink3 = lerp(Color(0xFF8B8B8B), seed, 0.06f)
-        inverse = lerp(Color(0xFF2E2E2E), seed, 0.06f)
-        onInverse = lerp(Color(0xFFEFEFEF), seed, 0.032f)
-        sk = lerp(bg2, bg3, 0.6f)
-        skHi = lerp(bg, bg2, 0.5f)
-        glass = bg.copy(alpha = 0.62f)
-        glassLine = ink.copy(alpha = 0.08f)
-    }
-    return base.copy(
-        bg = bg,
-        bg2 = bg2,
-        bg3 = bg3,
-        raised = raised,
-        line = line,
-        lineStrong = lineStrong,
-        ink = ink,
-        ink2 = ink2,
-        ink3 = ink3,
-        primary = spec.primary,
-        onPrimary = spec.onPrimary,
-        primarySoft = spec.primarySoft,
-        onPrimarySoft = spec.onPrimarySoft,
-        inverse = inverse,
-        onInverse = onInverse,
-        inversePrimary = spec.inversePrimary,
-        sk = sk,
-        skHi = skHi,
-        glass = glass,
-        glassLine = glassLine,
-        isDark = darkTheme,
-    )
+    val spec = if (darkTheme) darkAccent(themeColor) else lightAccent(themeColor)
+    return if (spec == null) base else tintedColors(base, spec, darkTheme)
 }
 
 /**
@@ -471,5 +265,200 @@ fun AppColors.toMaterialColorScheme() = if (isDark) {
         inverseOnSurface = onInverse,
         inversePrimary = inversePrimary,
         scrim = scrim,
+    )
+}
+
+private fun darkAccent(themeColor: ThemeColor): AccentSpec? = when (themeColor) {
+    ThemeColor.TEAL -> null
+    ThemeColor.BLUE -> AccentSpec(
+        tintSeed = Color(0xFF1B5FA7),
+        primary = Color(0xFFA5C8FF),
+        onPrimary = Color(0xFF00315F),
+        primarySoft = Color(0xFF1F3859),
+        onPrimarySoft = Color(0xFFD4E3FF),
+        inversePrimary = Color(0xFF1B5FA7),
+    )
+    ThemeColor.INDIGO -> AccentSpec(
+        tintSeed = Color(0xFF4355B9),
+        primary = Color(0xFFBAC3FF),
+        onPrimary = Color(0xFF122382),
+        primarySoft = Color(0xFF28315E),
+        onPrimarySoft = Color(0xFFDEE0FF),
+        inversePrimary = Color(0xFF4355B9),
+    )
+    ThemeColor.PURPLE -> AccentSpec(
+        tintSeed = Color(0xFF6750A4),
+        primary = Color(0xFFD0BCFF),
+        onPrimary = Color(0xFF381E72),
+        primarySoft = Color(0xFF382B54),
+        onPrimarySoft = Color(0xFFEADDFF),
+        inversePrimary = Color(0xFF6750A4),
+    )
+    ThemeColor.ROSE -> AccentSpec(
+        tintSeed = Color(0xFF984061),
+        primary = Color(0xFFFFB1C8),
+        onPrimary = Color(0xFF5E1133),
+        primarySoft = Color(0xFF4D2434),
+        onPrimarySoft = Color(0xFFFFD9E2),
+        inversePrimary = Color(0xFF984061),
+    )
+    ThemeColor.ORANGE -> AccentSpec(
+        tintSeed = Color(0xFF8B5000),
+        primary = Color(0xFFFFB870),
+        onPrimary = Color(0xFF4A2800),
+        primarySoft = Color(0xFF4A3119),
+        onPrimarySoft = Color(0xFFFFDCBE),
+        inversePrimary = Color(0xFF8B5000),
+    )
+    ThemeColor.GREEN -> AccentSpec(
+        tintSeed = Color(0xFF2E6A44),
+        primary = Color(0xFF96D5A6),
+        onPrimary = Color(0xFF00391C),
+        primarySoft = Color(0xFF1F3D2A),
+        onPrimarySoft = Color(0xFFB1F1C1),
+        inversePrimary = Color(0xFF2E6A44),
+    )
+    ThemeColor.SLATE -> AccentSpec(
+        tintSeed = Color(0xFF3F5B6B),
+        primary = Color(0xFFAECBD9),
+        onPrimary = Color(0xFF17313F),
+        primarySoft = Color(0xFF253742),
+        onPrimarySoft = Color(0xFFD2E5F2),
+        inversePrimary = Color(0xFF3F5B6B),
+    )
+}
+
+private fun lightAccent(themeColor: ThemeColor): AccentSpec? = when (themeColor) {
+    ThemeColor.TEAL -> null
+    ThemeColor.BLUE -> AccentSpec(
+        tintSeed = Color(0xFF1B5FA7),
+        primary = Color(0xFF1B5FA7),
+        onPrimary = Color(0xFFFFFFFF),
+        primarySoft = Color(0xFFD4E3FF),
+        onPrimarySoft = Color(0xFF001C3A),
+        inversePrimary = Color(0xFFA5C8FF),
+    )
+    ThemeColor.INDIGO -> AccentSpec(
+        tintSeed = Color(0xFF4355B9),
+        primary = Color(0xFF4355B9),
+        onPrimary = Color(0xFFFFFFFF),
+        primarySoft = Color(0xFFDEE0FF),
+        onPrimarySoft = Color(0xFF00105C),
+        inversePrimary = Color(0xFFBAC3FF),
+    )
+    ThemeColor.PURPLE -> AccentSpec(
+        tintSeed = Color(0xFF6750A4),
+        primary = Color(0xFF6750A4),
+        onPrimary = Color(0xFFFFFFFF),
+        primarySoft = Color(0xFFEADDFF),
+        onPrimarySoft = Color(0xFF21005D),
+        inversePrimary = Color(0xFFD0BCFF),
+    )
+    ThemeColor.ROSE -> AccentSpec(
+        tintSeed = Color(0xFF984061),
+        primary = Color(0xFF984061),
+        onPrimary = Color(0xFFFFFFFF),
+        primarySoft = Color(0xFFFFD9E2),
+        onPrimarySoft = Color(0xFF3E001D),
+        inversePrimary = Color(0xFFFFB1C8),
+    )
+    ThemeColor.ORANGE -> AccentSpec(
+        tintSeed = Color(0xFF8B5000),
+        primary = Color(0xFF8B5000),
+        onPrimary = Color(0xFFFFFFFF),
+        primarySoft = Color(0xFFFFDCBE),
+        onPrimarySoft = Color(0xFF2C1600),
+        inversePrimary = Color(0xFFFFB870),
+    )
+    ThemeColor.GREEN -> AccentSpec(
+        tintSeed = Color(0xFF2E6A44),
+        primary = Color(0xFF2E6A44),
+        onPrimary = Color(0xFFFFFFFF),
+        primarySoft = Color(0xFFB1F1C1),
+        onPrimarySoft = Color(0xFF00210E),
+        inversePrimary = Color(0xFF96D5A6),
+    )
+    ThemeColor.SLATE -> AccentSpec(
+        tintSeed = Color(0xFF3F5B6B),
+        primary = Color(0xFF3F5B6B),
+        onPrimary = Color(0xFFFFFFFF),
+        primarySoft = Color(0xFFD2E5F2),
+        onPrimarySoft = Color(0xFF0B1F2A),
+        inversePrimary = Color(0xFFAECBD9),
+    )
+}
+
+private fun tintedColors(base: AppColors, spec: AccentSpec, darkTheme: Boolean): AppColors {
+    val seed = spec.tintSeed
+    val bg: Color
+    val bg2: Color
+    val bg3: Color
+    val raised: Color
+    val line: Color
+    val lineStrong: Color
+    val ink: Color
+    val ink2: Color
+    val ink3: Color
+    val inverse: Color
+    val onInverse: Color
+    val sk: Color
+    val skHi: Color
+    val glass: Color
+    val glassLine: Color
+    if (darkTheme) {
+        bg = lerp(Color(0xFF111111), seed, 0.03f)
+        bg2 = lerp(Color(0xFF1B1B1B), seed, 0.045f)
+        bg3 = lerp(Color(0xFF252525), seed, 0.055f)
+        raised = lerp(Color(0xFF2E2E2E), seed, 0.06f)
+        line = lerp(Color(0xFF2A2A2A), seed, 0.055f)
+        lineStrong = lerp(Color(0xFF444444), seed, 0.065f)
+        ink = lerp(Color(0xFFE4E4E4), seed, 0.04f)
+        ink2 = lerp(Color(0xFFA9A9A9), seed, 0.055f)
+        ink3 = lerp(Color(0xFF737373), seed, 0.05f)
+        inverse = ink
+        onInverse = lerp(Color(0xFF2E2E2E), seed, 0.06f)
+        sk = lerp(bg, bg2, 0.85f)
+        skHi = lerp(bg2, bg3, 0.85f)
+        glass = lerp(bg2, bg3, 0.5f).copy(alpha = 0.58f)
+        glassLine = ink.copy(alpha = 0.10f)
+    } else {
+        bg = lerp(Color(0xFFFBFBFB), seed, 0.02f)
+        bg2 = lerp(Color(0xFFF1F1F1), seed, 0.032f)
+        bg3 = lerp(Color(0xFFE7E7E7), seed, 0.042f)
+        raised = Color(0xFFFFFFFF)
+        line = lerp(Color(0xFFE0E0E0), seed, 0.042f)
+        lineStrong = lerp(Color(0xFFC3C3C3), seed, 0.055f)
+        ink = lerp(Color(0xFF1A1A1A), seed, 0.06f)
+        ink2 = lerp(Color(0xFF5A5A5A), seed, 0.07f)
+        ink3 = lerp(Color(0xFF8B8B8B), seed, 0.06f)
+        inverse = lerp(Color(0xFF2E2E2E), seed, 0.06f)
+        onInverse = lerp(Color(0xFFEFEFEF), seed, 0.032f)
+        sk = lerp(bg2, bg3, 0.6f)
+        skHi = lerp(bg, bg2, 0.5f)
+        glass = bg.copy(alpha = 0.62f)
+        glassLine = ink.copy(alpha = 0.08f)
+    }
+    return base.copy(
+        bg = bg,
+        bg2 = bg2,
+        bg3 = bg3,
+        raised = raised,
+        line = line,
+        lineStrong = lineStrong,
+        ink = ink,
+        ink2 = ink2,
+        ink3 = ink3,
+        primary = spec.primary,
+        onPrimary = spec.onPrimary,
+        primarySoft = spec.primarySoft,
+        onPrimarySoft = spec.onPrimarySoft,
+        inverse = inverse,
+        onInverse = onInverse,
+        inversePrimary = spec.inversePrimary,
+        sk = sk,
+        skHi = skHi,
+        glass = glass,
+        glassLine = glassLine,
+        isDark = darkTheme,
     )
 }

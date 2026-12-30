@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.newapi.ops.ui.components.AppBottomSheet
+import com.newapi.ops.ui.components.AppSheetScope
 import com.newapi.ops.ui.components.SearchField
 import com.newapi.ops.ui.components.bleedHorizontally
 import com.newapi.ops.ui.theme.AppTheme
@@ -39,7 +40,6 @@ internal fun TestModelPickerSheet(
     onSelect: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = AppTheme.colors
     var query by remember { mutableStateOf("") }
     val trimmed = query.trim()
     val filtered = remember(models, trimmed) { filterModels(models.distinct(), trimmed) }
@@ -74,29 +74,7 @@ internal fun TestModelPickerSheet(
         ) {
             if (trimmed.isEmpty()) {
                 item(key = "default", contentType = "default") {
-                    val isCurrent = current == null
-                    val hint = channelTestModel?.trim()?.takeIf { it.isNotEmpty() }
-                        ?.let { "使用渠道的测试模型 $it" }
-                        ?: "渠道没有设置测试模型，由服务端选择"
-                    PickerRow(
-                        onClick = {
-                            onSelect(null)
-                            close()
-                        },
-                        description = if (isCurrent) "默认，$hint，当前选中" else "默认，$hint",
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "默认",
-                                color = if (isCurrent) colors.primary else colors.ink,
-                                style = if (isCurrent) PickerDefaultSelectedStyle else PickerCustomRowStyle,
-                            )
-                            Text(text = hint, color = colors.ink3, style = PickerCountStyle)
-                        }
-                        if (isCurrent) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                        }
-                    }
+                    DefaultTestModel(current, channelTestModel, onSelect)
                 }
             }
             modelChoices(filtered, trimmed, current) { model ->
@@ -176,6 +154,38 @@ internal fun TestEndpointPickerSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AppSheetScope.DefaultTestModel(
+    current: String?,
+    channelTestModel: String?,
+    onSelect: (String?) -> Unit,
+) {
+    val colors = AppTheme.colors
+    val isCurrent = current == null
+    val hint = channelTestModel?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { "使用渠道的测试模型 $it" }
+        ?: "渠道没有设置测试模型，由服务端选择"
+    PickerRow(
+        onClick = {
+            onSelect(null)
+            close()
+        },
+        description = if (isCurrent) "默认，$hint，当前选中" else "默认，$hint",
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "默认",
+                color = if (isCurrent) colors.primary else colors.ink,
+                style = if (isCurrent) PickerDefaultSelectedStyle else PickerCustomRowStyle,
+            )
+            Text(text = hint, color = colors.ink3, style = PickerCountStyle)
+        }
+        if (isCurrent) {
+            Icon(Icons.Default.Check, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
         }
     }
 }

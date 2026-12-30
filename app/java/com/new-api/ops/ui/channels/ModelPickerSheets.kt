@@ -20,9 +20,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,7 +46,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,90 +69,6 @@ private val PickerRowMonoSelectedStyle = PickerRowMonoStyle.copy(fontWeight = Fo
 internal val PickerCustomRowStyle = TextStyle(fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
 internal val PickerCountStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = "tnum")
 private val PickerAddedTagStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
-
-/**
- * 原型 `.sheet.tall` 目标模型选择（单选）：固定高度，搜索框吸顶，列表占满剩余高度。
- * 选中项只把文字变 primary / 600 + 右侧对勾；命中片段 primary / 600，无底色。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun TargetModelPickerSheet(
-    sourceModel: String,
-    currentTarget: String,
-    typeName: String,
-    candidates: ModelCandidates?,
-    isLoading: Boolean,
-    onRefresh: () -> Unit,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = AppTheme.colors
-    var query by remember { mutableStateOf("") }
-    val trimmed = query.trim()
-    val models = candidates?.models.orEmpty()
-    val filtered = remember(models, trimmed) { filterModels(models, trimmed) }
-    val exactExists = remember(models, trimmed) { trimmed.isNotEmpty() && trimmed in models }
-
-    AppBottomSheet(
-        onDismissRequest = onDismiss,
-        tall = true,
-        title = "选择实际调用的模型",
-        subtitle = if (sourceModel.isNotBlank()) "请求「${sourceModel.trim()}」时改为调用" else "$typeName · 上游模型列表",
-    ) {
-        ModelCandidatesBody(
-            query = query,
-            onQueryChange = { query = it },
-            searchPlaceholder = "搜索，或直接输入模型名",
-            onSearch = {
-                val first = if (trimmed.isNotEmpty() && !exactExists) trimmed else filtered.firstOrNull()
-                if (first.isNullOrBlank()) return@ModelCandidatesBody
-                onSelect(first)
-                close()
-            },
-            candidates = candidates,
-            isLoading = isLoading,
-            countText = when {
-                trimmed.isNotEmpty() -> "匹配 ${filtered.size} 个"
-                candidates?.fromUpstream == false -> "共 ${models.size} 个内置候选"
-                else -> "共 ${models.size} 个候选模型"
-            },
-            onRefresh = onRefresh,
-        ) {
-            if (trimmed.isNotEmpty() && !exactExists) {
-                item(key = "custom_use", contentType = "custom") {
-                    PickerRow(
-                        onClick = {
-                            onSelect(trimmed)
-                            close()
-                        },
-                        description = "直接使用 $trimmed",
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "直接使用「$trimmed」",
-                            color = colors.primary,
-                            style = PickerCustomRowStyle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-            modelChoices(filtered, trimmed, currentTarget) { model ->
-                onSelect(model)
-                close()
-            }
-            if (filtered.isEmpty()) {
-                item(key = "no_hits", contentType = "hint") {
-                    val hint = if (trimmed.isNotEmpty()) "列表中没有包含「$trimmed」的模型，可点上方直接使用"
-                    else "上游没有返回模型，可以在搜索框直接输入模型名"
-                    PickerHint(hint)
-                }
-            }
-        }
-    }
-}
 
 internal fun LazyListScope.modelChoices(
     filtered: List<String>,
@@ -189,7 +102,6 @@ internal fun LazyListScope.modelChoices(
  * 已在渠道里的模型标「已添加」、不可勾选，也不计入确认数量；全选 / 清空只作用于当前搜索可见的项。
  * 勾选集合只由本弹层写入；确认时由 [ChannelModelEditor.addPickedModels] 更新表单。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun UpstreamModelsPickerSheet(
     typeName: String,
@@ -352,7 +264,7 @@ private fun ModelSelectionActions(
  * 拉取失败时列表是内置候选而不是上游结果，用醒目的说明标出，并把「重新获取」改成「重试」。
  */
 @Composable
-private fun AppSheetScope.ModelCandidatesBody(
+internal fun AppSheetScope.ModelCandidatesBody(
     query: String,
     onQueryChange: (String) -> Unit,
     searchPlaceholder: String,

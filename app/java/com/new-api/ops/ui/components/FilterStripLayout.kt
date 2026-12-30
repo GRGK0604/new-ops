@@ -4,15 +4,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
@@ -81,7 +78,6 @@ internal fun rememberStripFit(baseFit: CapsuleFit, targetBtnWidthPx: Float, hasR
 @Composable
 internal fun FilterStripLayout(
     expanded: Boolean,
-    mirrored: Boolean,
     choreography: FexpChoreography,
     baseFit: CapsuleFit,
     firstLevel: CapsuleFirstLevel,
@@ -94,15 +90,13 @@ internal fun FilterStripLayout(
     val morph = firstLevel.morph
     val scrollState = rememberStripScroll(expanded)
     val metrics = remember(baseFit) { StripLayoutMetrics(baseFit) }
-    val geometry = remember(density, mirrored, label) {
-        StripGeometry(density, mirrored, label)
+    val geometry = remember(density, label) {
+        StripGeometry(density, label)
     }
     val chipRow: @Composable (Modifier) -> Unit = { rowModifier ->
         FilterChipRow(
             modifier = rowModifier,
             scrollState = scrollState,
-            inline = mirrored,
-            reverseScrolling = mirrored,
         ) {
             Layout(
                 content = content,
@@ -112,19 +106,7 @@ internal fun FilterStripLayout(
         }
     }
 
-    if (mirrored) {
-        // Takes only the resting width (trigger + rest) in the parent's layout; the open options run past its start
-        // edge, up to the width the parent allows. The row is end-anchored, so the trigger never moves.
-        chipRow(
-            modifier.layout { measurable, constraints ->
-                val row = measurable.measure(constraints.copy(minWidth = 0))
-                val width = metrics.restingWidth.coerceIn(0, row.width).coerceAtLeast(constraints.minWidth)
-                layout(width, row.height) {
-                    row.placeRelative(width - row.width, 0)
-                }
-            },
-        )
-    } else if (trailingContent == null) {
+    if (trailingContent == null) {
         // Fill available width so horizontalScroll's clip covers the full strip during FitMorph: layoutFit stays on
         // the narrower capsule fit throughout the 300ms expand/collapse while graphicsLayer offsets push the rightmost
         // pills further right; wrapping to layoutFit would slice them off mid-flight and flash them back at the end.
@@ -143,12 +125,12 @@ internal fun FilterStripLayout(
     }
 }
 
-private class StripGeometry(density: Density, val mirrored: Boolean, label: StripLabel) {
+private class StripGeometry(density: Density, label: StripLabel) {
     private val leadPx = with(density) { FilterBarTokens.ChipLeadingPad.toPx() }
     private val minBtnWPx = with(density) { MinTriggerWidth.roundToPx() }
     private val startPadPx = with(density) { FilterBarTokens.HorizontalPad.toPx() }
     private val gap2Px = with(density) { 2.dp.roundToPx() }
-    val restShiftPx = with(density) { 16.dp.toPx() } * if (mirrored) -1f else 1f
+    val restShiftPx = with(density) { 16.dp.toPx() }
     val triggerWidth = { fit: CapsuleFit ->
         fitTriggerWidth(label.buttonWidth.value, leadPx, fit).coerceAtLeast(minBtnWPx)
     }
@@ -209,7 +191,6 @@ private fun MeasureScope.measureStrip(
     val showRest = restA > 0.002f
 
     val restEnd = if (restPlaceable != null) restX + restPlaceable.width else btnW
-    metrics.restingWidth = restEnd
     metrics.restWidth = restPlaceable?.width ?: 0
     metrics.hasRest = restPlaceable != null
     metrics.layoutFit = layoutFit
@@ -221,26 +202,24 @@ private fun MeasureScope.measureStrip(
     }.coerceAtLeast(constraints.minWidth)
 
     layout(totalW, chipH) {
-        // Positions are worked out from the trigger outwards, then mirrored for EndToStart.
-        val x = { start: Int, width: Int -> if (mirrored) totalW - start - width else start }
-        btnPlaceable.placeRelative(x(0, btnW), 0)
+        btnPlaceable.placeRelative(0, 0)
         if (showRest && sepPlaceable != null) {
             val fullSeparator = separatorWidth(baseFit).toFloat()
-            sepPlaceable.placeRelativeWithLayer(x(btnW + gap2, sepPlaceable.width), 0) {
+            sepPlaceable.placeRelativeWithLayer(btnW + gap2, 0) {
                 val shown = if (fullSeparator > 0f) morph.visual(separatorWidth) / fullSeparator else 0f
                 alpha = restA * shown.coerceIn(0f, 1f)
                 translationX = restShiftPx * choreography.restTxFrac() + morph.offset(triggerWidth)
             }
         }
         if (showRest && restPlaceable != null) {
-            restPlaceable.placeRelativeWithLayer(x(restX, restPlaceable.width), 0) {
+            restPlaceable.placeRelativeWithLayer(restX, 0) {
                 alpha = restA
                 translationX = restShiftPx * choreography.restTxFrac() +
                     morph.offset(triggerWidth) + morph.offset(separatorWidth)
             }
         }
         if (placeOpts) {
-            optsPlaceable.placeRelativeWithLayer(x(btnW + gap6, optsPlaceable.width), 0) {
+            optsPlaceable.placeRelativeWithLayer(btnW + gap6, 0) {
                 translationX = morph.offset(triggerWidth)
             }
         }
@@ -262,7 +241,6 @@ private val TrailingClearanceFade = 12.dp
  */
 @Stable
 private class StripLayoutMetrics(initialFit: CapsuleFit) {
-    var restingWidth: Int = 0
     var restWidth: Int = 0
     var hasRest: Boolean = false
     var layoutFit: CapsuleFit = initialFit
@@ -300,7 +278,6 @@ internal fun trailingClearance(
     if (fadeSpanPx <= 0f) return 0f
     return (1f - overlap / fadeSpanPx).coerceIn(0f, 1f)
 }
-
 
 @Composable
 private fun TrailingVisibility(

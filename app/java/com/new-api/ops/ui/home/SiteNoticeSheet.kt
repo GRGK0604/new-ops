@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,7 +34,6 @@ import com.newapi.ops.ui.components.AppBottomSheet
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.MonoTextStyle
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SiteNoticeSheet(
     blocks: List<NoticeBlock>,
@@ -86,64 +84,7 @@ internal fun SiteNoticeSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         blocks.forEach { block ->
-                            when (block) {
-                                is NoticeBlock.Heading -> {
-                                    Text(
-                                        text = block.text,
-                                        color = colors.ink,
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontSize = if (block.level <= 2) 16.sp else 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                    )
-                                }
-                                is NoticeBlock.Paragraph -> {
-                                    val annotated = remember(block.segments, colors) {
-                                        buildNoticeAnnotated(block.segments, colors.ink)
-                                    }
-                                    Text(
-                                        text = annotated,
-                                        color = colors.ink2,
-                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                                    )
-                                }
-                                is NoticeBlock.Bullet -> {
-                                    val annotated = remember(block.segments, colors) {
-                                        buildNoticeAnnotated(block.segments, colors.ink)
-                                    }
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.Top,
-                                    ) {
-                                        Text(
-                                            text = "•",
-                                            color = colors.ink3,
-                                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                                        )
-                                        Text(
-                                            text = annotated,
-                                            color = colors.ink2,
-                                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                }
-                                is NoticeBlock.Code -> {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(colors.bg2)
-                                            .padding(12.dp),
-                                    ) {
-                                        Text(
-                                            text = block.code,
-                                            color = colors.ink,
-                                            style = MonoTextStyle.copy(fontSize = 12.5.sp, lineHeight = 18.sp),
-                                        )
-                                    }
-                                }
-                            }
+                            NoticeBlockContent(block)
                         }
                     }
                 }
@@ -166,3 +107,66 @@ private fun buildNoticeAnnotated(segments: List<NoticeSegment>, boldColor: Color
             }
         }
     }
+
+@Composable
+private fun NoticeBlockContent(block: NoticeBlock) {
+    val colors = AppTheme.colors
+    when (block) {
+        is NoticeBlock.Heading -> {
+            Text(
+                text = block.text,
+                color = colors.ink,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = if (block.level <= 2) 16.sp else 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+        }
+        is NoticeBlock.Paragraph -> {
+            val annotated = remember(block.segments, colors) {
+                buildNoticeAnnotated(block.segments, colors.ink)
+            }
+            Text(
+                text = annotated,
+                color = colors.ink2,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+            )
+        }
+        is NoticeBlock.Bullet -> {
+            val annotated = remember(block.segments, colors) {
+                buildNoticeAnnotated(block.segments, colors.ink)
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    text = "•",
+                    color = colors.ink3,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                )
+                Text(
+                    text = annotated,
+                    color = colors.ink2,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        is NoticeBlock.Code -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.bg2)
+                    .padding(12.dp),
+            ) {
+                Text(
+                    text = block.code,
+                    color = colors.ink,
+                    style = MonoTextStyle.copy(fontSize = 12.5.sp, lineHeight = 18.sp),
+                )
+            }
+        }
+    }
+}

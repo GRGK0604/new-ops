@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,7 +33,6 @@ import com.newapi.ops.ui.theme.AppTheme
 /**
  * 「管理」下的筛选：分类、结果；管理员的全站视角另有用户名（精确匹配）。时间范围沿用顶部时间条。
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun AuditFilterSheet(
     state: LogsState,
@@ -61,45 +59,9 @@ internal fun AuditFilterSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (legacy) Column {
-                FieldLabel("分类")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SelectableChip(label = "操作", selected = category == null, onClick = { category = null })
-                    SelectableChip(
-                        label = AuditCategory.Login.label,
-                        selected = category == AuditCategory.Login,
-                        onClick = { category = AuditCategory.Login },
-                    )
-                }
-                FormNote(text = legacyCategoryHint(category), isError = false)
-            } else Column {
-                FieldLabel("分类")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SelectableChip(label = "全部", selected = category == null, onClick = { category = null })
-                    AuditCategory.entries.forEach { c ->
-                        SelectableChip(label = c.label, selected = category == c, onClick = { category = c })
-                    }
-                }
-                FormNote(text = categoryHint(category), isError = false)
-            }
+            AuditCategories(legacy, category) { category = it }
 
-            if (!legacy) Column {
-                FieldLabel("结果")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AuditResult.entries.forEach { r ->
-                        SelectableChip(label = r.label, selected = result == r, onClick = { result = r })
-                    }
-                }
-            }
+            AuditResults(legacy, result) { result = it }
 
             if (state.canFilterAuditUser) {
                 FormTextField(
@@ -153,4 +115,52 @@ private fun categoryHint(category: AuditCategory?): String? = when (category) {
     AuditCategory.Security -> "令牌增删改、两步验证、改密码、安全验证等账户操作"
     AuditCategory.Operation -> "管理员对渠道、用户、兑换码、系统设置等的操作"
     AuditCategory.AccessToken -> "使用面板访问令牌（PAT）发起的请求"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AuditCategories(legacy: Boolean, category: AuditCategory?, onPick: (AuditCategory?) -> Unit) {
+    if (legacy) Column {
+        FieldLabel("分类")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SelectableChip(label = "操作", selected = category == null, onClick = { onPick(null) })
+            SelectableChip(
+                label = AuditCategory.Login.label,
+                selected = category == AuditCategory.Login,
+                onClick = { onPick(AuditCategory.Login) },
+            )
+        }
+        FormNote(text = legacyCategoryHint(category), isError = false)
+    } else Column {
+        FieldLabel("分类")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SelectableChip(label = "全部", selected = category == null, onClick = { onPick(null) })
+            AuditCategory.entries.forEach { c ->
+                SelectableChip(label = c.label, selected = category == c, onClick = { onPick(c) })
+            }
+        }
+        FormNote(text = categoryHint(category), isError = false)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AuditResults(legacy: Boolean, result: AuditResult, onPick: (AuditResult) -> Unit) {
+    if (!legacy) Column {
+        FieldLabel("结果")
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AuditResult.entries.forEach { r ->
+                SelectableChip(label = r.label, selected = result == r, onClick = { onPick(r) })
+            }
+        }
+    }
 }

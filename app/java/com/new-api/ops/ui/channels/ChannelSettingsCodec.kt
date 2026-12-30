@@ -205,10 +205,10 @@ fun buildChannelCreateRequest(
             baseUrl = validated.baseUrl,
             models = validated.modelsCsv,
             group = validated.groupCsv,
-            priority = state.priority.toLong(),
+            priority = requireNotNull(state.priority),
             weight = state.weight,
             autoBan = validated.autoBanInt,
-            modelMapping = validated.encodedMapping,
+            modelMapping = validated.encodedMapping.orEmpty(),
             tag = validated.tag,
             testModel = validated.testModel,
             remark = validated.remark,
@@ -271,10 +271,10 @@ fun buildChannelUpdateRequest(
         baseUrl = validated.baseUrl,
         models = validated.modelsCsv,
         group = validated.groupCsv,
-        priority = state.priority.toLong(),
+        priority = state.priority,
         weight = state.weight,
         autoBan = validated.autoBanInt,
-        modelMapping = validated.encodedMapping,
+        modelMapping = validated.encodedMapping ?: existing.modelMapping,
         statusCodeMapping = ext.statusCodeMapping.trim(),
         tag = validated.tag,
         testModel = validated.testModel,
@@ -318,11 +318,7 @@ fun buildUpstreamFetchTarget(
     editingChannelType: Int? = null,
     settingSource: RawJsonSource = RawJsonSource.Empty,
 ): UpstreamFetchTarget? {
-    val effectiveKey = if (state.type == CHANNEL_TYPE_CODEX) {
-        state.key.trim()
-    } else {
-        state.key.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
-    }
+    val effectiveKey = resolveFetchKey(state)
 
     val isSavedAdvancedCustomEdit = state.isEdit &&
         state.channelId != null &&
@@ -330,27 +326,7 @@ fun buildUpstreamFetchTarget(
         state.type == CHANNEL_TYPE_ADVANCED_CUSTOM &&
         effectiveKey.isEmpty()
 
-    if (isSavedAdvancedCustomEdit) {
-        return UpstreamFetchTarget.Preview(
-            FetchModelsRequest(
-                channelId = state.channelId,
-                type = state.type,
-                key = "",
-                baseUrl = state.baseUrl.trim(),
-                advancedCustom = if (state.rawJsonPreservation.settingsMalformed) {
-                    null
-                } else {
-                    state.extended.settings.advancedCustomJson.trim()
-                },
-                headerOverride = state.extended.headerOverride.trim(),
-                proxy = if (state.rawJsonPreservation.settingMalformed) {
-                    null
-                } else {
-                    state.extended.setting.proxy.trim()
-                },
-            ),
-        )
-    }
+    if (isSavedAdvancedCustomEdit) return buildSavedAdvancedFetchTarget(state)
 
     if (state.isEdit && state.channelId != null && effectiveKey.isEmpty()) {
         return UpstreamFetchTarget.SavedChannel(state.channelId)
@@ -360,36 +336,60 @@ fun buildUpstreamFetchTarget(
         return null
     }
 
+    return buildPreviewFetchTarget(state, effectiveKey, settingSource)
+}
+
+private fun resolveFetchKey(state: ChannelFormState): String {
+    val raw = state.key.trim()
+    if (state.type == CHANNEL_TYPE_CODEX || raw.isEmpty()) return raw
+    val spec = state.keyInputSpec
+    if (spec.splitLinesOnMulti) return raw.lineSequence().first().trim()
+    spec.validate(raw)?.let { throw IllegalArgumentException(it) }
+    return when (val parsed = parseStrictJsonElement(raw)) {
+        is JsonArray -> parsed.first().toString()
+        else -> raw
+    }
+}
+
+private fun buildSavedAdvancedFetchTarget(state: ChannelFormState): UpstreamFetchTarget.Preview =
+    UpstreamFetchTarget.Preview(
+        FetchModelsRequest(
+            channelId = state.channelId,
+            type = state.type,
+            key = "",
+            baseUrl = state.baseUrl.trim(),
+            advancedCustom = state.extended.settings.advancedCustomJson.trim()
+                .takeUnless { state.rawJsonPreservation.settingsMalformed },
+            headerOverride = state.extended.headerOverride.trim(),
+            proxy = state.extended.setting.proxy.trim()
+                .takeUnless { state.rawJsonPreservation.settingMalformed },
+        ),
+    )
+
+private fun buildPreviewFetchTarget(
+    state: ChannelFormState,
+    effectiveKey: String,
+    settingSource: RawJsonSource,
+): UpstreamFetchTarget.Preview {
     val effectiveBaseUrl = state.baseUrl.trim().ifBlank { state.defaultBaseUrlForType.orEmpty() }
     val taskPluginKey = if (state.type == CHANNEL_TYPE_TASK_PLUGIN) {
-        ((settingSource as? RawJsonSource.ValidObject)
-            ?.entries
-            ?.get("task_plugin_key") as? JsonPrimitive)
-            ?.takeIf { it.isString && it.content.isNotBlank() }
-            ?.content
-    } else {
-        null
-    }
-
+        ((settingSource as? RawJsonSource.ValidObject)?.entries?.get("task_plugin_key") as? JsonPrimitive)
+            ?.takeIf { it.isString && it.content.isNotBlank() }?.content
+    } else null
     return UpstreamFetchTarget.Preview(
         FetchModelsRequest(
             type = state.type,
             key = effectiveKey,
             baseUrl = effectiveBaseUrl.takeIf { it.isNotBlank() },
             taskPluginKey = taskPluginKey,
-            advancedCustom = if (state.visibility.shows(OtherSettingsSpecs.advancedCustom) &&
-                !state.rawJsonPreservation.settingsMalformed
-            ) {
-                state.extended.settings.advancedCustomJson.trim().takeIf { it.isNotEmpty() }
-            } else {
-                null
+            advancedCustom = state.extended.settings.advancedCustomJson.trim().takeIf {
+                state.visibility.shows(OtherSettingsSpecs.advancedCustom) &&
+                    !state.rawJsonPreservation.settingsMalformed && it.isNotEmpty()
             },
             headerOverride = state.extended.headerOverride.trim().takeIf { it.isNotEmpty() },
-            proxy = if (state.rawJsonPreservation.settingMalformed) {
-                null
-            } else {
-                state.extended.setting.proxy.trim().takeIf { it.isNotEmpty() }
-            },
+            proxy = state.extended.setting.proxy.trim().takeUnless {
+                state.rawJsonPreservation.settingMalformed
+            }?.takeIf { it.isNotEmpty() },
         ),
     )
 }

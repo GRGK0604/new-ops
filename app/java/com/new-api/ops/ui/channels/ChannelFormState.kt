@@ -3,6 +3,7 @@ package com.newapi.ops.ui.channels
 import com.newapi.ops.data.GroupInfo
 import com.newapi.ops.data.model.Channel
 import com.newapi.ops.data.model.ChannelTypes
+import com.newapi.ops.ui.admin.groups.GroupDraft
 import com.newapi.ops.ui.common.SheetSubmitState
 import com.newapi.ops.ui.common.UiMessage
 import com.newapi.ops.util.shortenServerMessage
@@ -30,16 +31,13 @@ internal fun rebuildMappingRowsFromJson(
     existingRows: List<MappingRow>,
     nextId: () -> Long,
 ): List<MappingRow> {
-    val existingIdsByFrom = buildMap<String, Long> {
-        for (row in existingRows) {
-            val key = row.from.trim()
-            if (key.isNotEmpty() && key !in this) {
-                put(key, row.id)
-            }
-        }
+    val existingIdsByFrom = mutableMapOf<String, Long>()
+    for (row in existingRows) {
+        val key = row.from.trim()
+        if (key.isNotEmpty()) existingIdsByFrom.putIfAbsent(key, row.id)
     }
     return parsed.entries.map { (k, v) ->
-        MappingRow(existingIdsByFrom[k.trim()] ?: nextId(), k, v)
+        MappingRow(existingIdsByFrom.remove(k.trim()) ?: nextId(), k, v)
     }
 }
 
@@ -86,9 +84,9 @@ data class ChannelFormSnapshot(
     val baseUrl: String,
     val key: String,
     val models: List<String>,
-    val mappingCanonical: String,
+    val mapping: MappingDraft,
     val selectedGroups: List<String>,
-    val priority: Int,
+    val priority: Long?,
     val weight: Int,
     val testModel: String,
     val autoBan: Boolean,
@@ -115,6 +113,7 @@ data class ChannelFormState(
     val isFetchingUpstream: Boolean = false,
     /** 「新建分组」弹层的提交状态。 */
     val newGroupSheet: SheetSubmitState = SheetSubmitState(),
+    val groupDraft: GroupDraft? = null,
     val loadError: String? = null,
     val failedOptions: Set<ChannelFormOption> = emptySet(),
     val retryingOptions: Set<ChannelFormOption> = emptySet(),
@@ -128,7 +127,7 @@ data class ChannelFormState(
     val mappingRows: List<MappingRow> = emptyList(),
     val mappingJson: String = "",
     val selectedGroups: List<String> = listOf("default"),
-    val priority: Int = 0,
+    val priority: Long? = 0L,
     val weight: Int = 0,
     val testModel: String = "",
     val autoBan: Boolean = true,
@@ -207,23 +206,13 @@ data class ChannelFormState(
         get() = initialSnapshot != null && currentSnapshot() != initialSnapshot
 
     fun currentSnapshot(): ChannelFormSnapshot {
-        val canonicalMapping = when (mappingMode) {
-            MappingEditMode.Visual -> mappingRows
-                .filter { it.from.isNotBlank() || it.to.isNotBlank() }
-                .joinToString("\n") { "${it.from.trim()}=>${it.to.trim()}" }
-            MappingEditMode.Json -> {
-                val raw = mappingJson.trim()
-                val parsed = if (raw.isEmpty()) emptyMap() else Channel.parseModelMapping(raw)
-                parsed?.entries?.joinToString("\n") { "${it.key.trim()}=>${it.value.trim()}" } ?: raw
-            }
-        }
         return ChannelFormSnapshot(
             type = type,
             name = name,
             baseUrl = baseUrl,
             key = key,
             models = models,
-            mappingCanonical = canonicalMapping,
+            mapping = mappingDraft(),
             selectedGroups = selectedGroups,
             priority = priority,
             weight = weight,
@@ -251,7 +240,6 @@ internal suspend fun runFormSave(
     onSaved: () -> Unit = {},
     submit: suspend (ChannelFormState) -> String,
 ) {
-    state.update { it.copy(isSaving = true, errors = FormErrors()) }
     try {
         val msg = submit(submitted)
         onSaved()
@@ -280,12 +268,8 @@ internal fun ChannelFormState.withChannel(
     decoded: DecodedChannelExtended,
     rows: List<MappingRow>,
 ): ChannelFormState {
-    val entries = channel.mappingEntries
-    val rawMap = if (entries.isNotEmpty()) {
-        PrettyChannelJson.encodeToString(entries.toMap())
-    } else {
-        ""
-    }
+    // 可视化编辑器会忽略空白占位行。服务端已有的空白键值对仍须能被显式清除。
+    val showRawMapping = channel.parsedMapping == null || rows.any { it.from.isBlank() && it.to.isBlank() }
     return copy(
         isMultiKeyChannel = channel.channelInfo?.isMultiKey == true,
         type = channel.type,
@@ -293,11 +277,11 @@ internal fun ChannelFormState.withChannel(
         baseUrl = channel.baseUrl.orEmpty(),
         key = "",
         models = channel.modelList,
-        mappingMode = MappingEditMode.Visual,
+        mappingMode = if (showRawMapping) MappingEditMode.Json else MappingEditMode.Visual,
         mappingRows = rows,
-        mappingJson = rawMap,
+        mappingJson = if (showRawMapping) channel.modelMapping.orEmpty() else "",
         selectedGroups = channel.groupList.ifEmpty { listOf("default") },
-        priority = channel.effectivePriority,
+        priority = channel.priority,
         weight = channel.effectiveWeight,
         testModel = channel.testModel.orEmpty(),
         autoBan = channel.isAutoBanEnabled,
@@ -306,4 +290,22 @@ internal fun ChannelFormState.withChannel(
         extended = decoded.extended,
         rawJsonPreservation = decoded.preservation,
     )
+}
+
+internal fun ChannelFormState.afterPartialGroupCreation(groups: List<GroupInfo>?, detail: String): ChannelFormState {
+    val hint = if (groups == null) "分组列表刷新失败，请重试加载" else "请在分组管理中补全配置"
+    return copy(
+        newGroupSheet = newGroupSheet.failed("$detail。$hint"),
+        availableGroups = groups?.let { mergeGroups(it, selectedGroups) } ?: availableGroups,
+        failedOptions = if (groups == null) failedOptions + ChannelFormOption.Groups else failedOptions - ChannelFormOption.Groups,
+    )
+}
+
+internal fun mergeGroups(fromApi: List<GroupInfo>, extraNames: List<String>): List<GroupInfo> {
+    val known = fromApi.map { it.name }.toSet()
+    val extras = extraNames.filter { it.isNotBlank() && it !in known }
+        .distinct()
+        .map { GroupInfo(name = it) }
+    val combined = (fromApi + extras).ifEmpty { listOf(GroupInfo(name = "default", ratio = 1.0)) }
+    return combined.sortedWith(compareBy<GroupInfo> { it.name != "default" }.thenBy { it.name })
 }

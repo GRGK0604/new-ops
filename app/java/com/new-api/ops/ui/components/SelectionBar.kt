@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -81,7 +80,6 @@ fun SelectionTopBar(
     onClose: () -> Unit,
     onSelectAll: () -> Unit,
     modifier: Modifier = Modifier,
-    extraActions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = AppTheme.colors
     Row(
@@ -114,7 +112,6 @@ fun SelectionTopBar(
             tint = colors.onPrimarySoft,
             onClick = onSelectAll,
         )
-        extraActions()
     }
 }
 

@@ -107,7 +107,6 @@ fun FloatingTopBar(
 
     val buttonScope = remember(hazeState) { GlassButtonScope(hazeState) { glassProgress } }
     val filterSlot = remember { FloatingFilterSlot() }
-    val swapOffsetPx = with(density) { 4.dp.roundToPx() }
 
     val row: @Composable () -> Unit = {
         FloatingTopBarRow(
@@ -124,21 +123,7 @@ fun FloatingTopBar(
         )
     }
     Column(modifier = modifier.fillMaxWidth().topBarBackground(isSelecting, compact, showDivider)) {
-        if (selectionBar != null) {
-            AnimatedContent(
-                targetState = isSelecting,
-                transitionSpec = { Motion.swapInContent(swapOffsetPx) },
-                label = "topbar_mode_swap",
-            ) { selecting ->
-                if (selecting) {
-                    selectionBar()
-                } else {
-                    row()
-                }
-            }
-        } else {
-            row()
-        }
+        TopBarModeContent(isSelecting, selectionBar, row)
 
         if (filters != null) {
             FloatingFilters(
@@ -307,5 +292,29 @@ private fun MeasureScope.measureTopBar(
             (barHeight - actionsPlaceable.height) / 2,
         )
         searchPlaceable?.placeRelative(searchLeft, (barHeight - slotSize) / 2)
+    }
+}
+
+@Composable
+private fun TopBarModeContent(
+    isSelecting: Boolean,
+    selectionBar: (@Composable () -> Unit)?,
+    row: @Composable () -> Unit,
+) {
+    val swapOffsetPx = with(LocalDensity.current) { 4.dp.roundToPx() }
+    if (selectionBar != null) {
+        AnimatedContent(
+            targetState = isSelecting,
+            transitionSpec = { Motion.swapInContent(swapOffsetPx) },
+            label = "topbar_mode_swap",
+        ) { selecting ->
+            if (selecting) {
+                selectionBar()
+            } else {
+                row()
+            }
+        }
+    } else {
+        row()
     }
 }

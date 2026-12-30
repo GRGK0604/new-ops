@@ -1,9 +1,5 @@
 package com.newapi.ops.ui.me.security
 
-import com.newapi.ops.ui.components.LocalListEnter
-import com.newapi.ops.ui.components.staggerIn
-import com.newapi.ops.ui.components.skeletonOut
-import com.newapi.ops.ui.components.SkeletonList
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +18,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +28,6 @@ import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -59,20 +56,23 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
 import com.newapi.ops.data.model.Session
+import com.newapi.ops.ui.common.StatusLevel
 import com.newapi.ops.ui.components.ConfirmDialog
 import com.newapi.ops.ui.components.EmptyState
+import com.newapi.ops.ui.components.LocalListEnter
 import com.newapi.ops.ui.components.MessageEffect
 import com.newapi.ops.ui.components.RefreshableContent
 import com.newapi.ops.ui.components.SectionHeader
+import com.newapi.ops.ui.components.SkeletonList
 import com.newapi.ops.ui.components.StatusBadge
 import com.newapi.ops.ui.components.SubPageScaffold
-import com.newapi.ops.ui.common.StatusLevel
 import com.newapi.ops.ui.components.rememberIsScrolled
+import com.newapi.ops.ui.components.skeletonOut
+import com.newapi.ops.ui.components.staggerIn
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.util.formatDateTime
 import com.newapi.ops.util.formatRelativeTime
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountSecurityScreen(
     container: AppContainer,
@@ -85,10 +85,8 @@ fun AccountSecurityScreen(
     val viewModel: AccountSecurityViewModel = viewModel(factory = AccountSecurityViewModel.factory(container, session))
     val uiState by viewModel.state.collectAsStateWithLifecycle()
 
-    val colors = AppTheme.colors
     val listState = rememberLazyListState()
     val scrolled = listState.rememberIsScrolled()
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     var sessionToRevoke by remember(uiState.sessions) { mutableStateOf<Session?>(null) }
     var showRevokeOthersConfirm by remember(uiState.sessions) { mutableStateOf(false) }
@@ -112,135 +110,11 @@ fun AccountSecurityScreen(
             modifier = Modifier.padding(innerPadding),
             skeleton = { exit -> SkeletonList(count = 5, showHeader = true, modifier = Modifier.skeletonOut(exit, 0)) },
         ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize().staggerIn(LocalListEnter.current, 0),
-                contentPadding = PaddingValues(bottom = 32.dp + navBarBottom),
-            ) {
-                        item(key = "2fa_header", contentType = "header") {
-                            SectionHeader(title = "两步验证（2FA）")
-                        }
-
-                        item(key = "2fa_card", contentType = "twofa") {
-                            val twoFa = uiState.twoFaStatus
-                            val (statusLabel, level) = when {
-                                twoFa == null -> "未知" to StatusLevel.None
-                                twoFa.locked -> "已锁定" to StatusLevel.Crit
-                                twoFa.enabled -> "已开启" to StatusLevel.Good
-                                else -> "未开启" to StatusLevel.Off
-                            }
-                            // 无卡片：与下方设备列表同一层级，只靠留白分组。
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Shield,
-                                            contentDescription = null,
-                                            tint = colors.ink2,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Text(
-                                            text = "动态口令验证器",
-                                            color = colors.ink,
-                                            style = MaterialTheme.typography.titleSmall,
-                                        )
-                                    }
-                                    StatusBadge(text = statusLabel, level = level)
-                                }
-                                if (uiState.twoFaRefreshFailed) {
-                                    Text(
-                                        text = if (twoFa == null) "获取两步验证状态失败，下拉重试"
-                                        else "刷新失败，显示上次的验证信息，下拉重试",
-                                        color = colors.warn,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                if (twoFa?.enabled == true && twoFa.backupCodesRemaining != null) {
-                                    Text(
-                                        text = "剩余 ${twoFa.backupCodesRemaining} 个备用码",
-                                        color = colors.ink2,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Info,
-                                        contentDescription = null,
-                                        tint = colors.ink3,
-                                        modifier = Modifier
-                                            .padding(top = 1.dp)
-                                            .size(15.dp),
-                                    )
-                                    Text(
-                                        text = "开启、关闭两步验证或重置备用码，请前往网页端「个人设置 → 账号安全」操作。",
-                                        color = colors.ink3,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                }
-                            }
-                        }
-
-                        item(key = "sessions_header", contentType = "header") {
-                            Spacer(Modifier.height(24.dp))
-                            SectionHeader(
-                                title = "登录设备",
-                                count = uiState.sessions.size,
-                                trailing = if (uiState.otherSessionCount > 0) {
-                                    {
-                                        TextButton(
-                                            onClick = { showRevokeOthersConfirm = true },
-                                            enabled = !uiState.isRevoking,
-                                        ) {
-                                            Text(
-                                                text = if (uiState.isRevokingOthers) "处理中…" else "下线其他设备",
-                                                color = if (uiState.isRevoking) colors.ink3 else colors.crit,
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    null
-                                },
-                            )
-                        }
-
-                        if (uiState.sessions.isEmpty()) {
-                            item(key = "sessions_empty", contentType = "empty") {
-                                EmptyState(
-                                    title = "没有活跃会话",
-                                    description = "当前未查询到登录设备记录",
-                                )
-                            }
-                        } else {
-                            items(
-                                items = uiState.sessions,
-                                key = { it.sid },
-                                contentType = { "session" },
-                            ) { session ->
-                                SessionRow(
-                                    session = session,
-                                    isRevoking = session.sid == uiState.revokingSid,
-                                    canRevoke = !uiState.isRevoking,
-                                    onRevoke = { sessionToRevoke = session },
-                                )
-                            }
-                        }
-                    }
+            SecurityList(
+                uiState, listState,
+                onRevoke = { sessionToRevoke = it },
+                onRevokeOthers = { showRevokeOthersConfirm = true },
+            )
         }
     }
 
@@ -336,48 +210,7 @@ private fun SessionRow(
                 style = MaterialTheme.typography.labelSmall,
             )
         }
-        when {
-            session.current -> {
-                Text(
-                    text = "当前设备",
-                    color = colors.ink3,
-                    maxLines = 1,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            isRevoking -> {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = colors.primary,
-                )
-            }
-            else -> {
-                Box(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.bg2)
-                        .clickable(enabled = canRevoke, onClick = onRevoke)
-                        .clearAndSetSemantics {
-                            contentDescription = "下线 $deviceLabel"
-                            role = Role.Button
-                            if (canRevoke) onClick { onRevoke(); true } else disabled()
-                        }
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "下线",
-                        color = if (canRevoke) colors.ink else colors.ink3,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                    )
-                }
-            }
-        }
+        SessionAction(session, isRevoking, canRevoke, deviceLabel, onRevoke)
     }
 }
 
@@ -409,5 +242,221 @@ private fun describeUserAgent(ua: String): String {
         }
         "curl" in lower -> "CLI (${raw.substringBefore(' ')})"
         else -> raw.take(36)
+    }
+}
+
+@Composable
+private fun TwoFactorHint() {
+    val colors = AppTheme.colors
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Info,
+            contentDescription = null,
+            tint = colors.ink3,
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(15.dp),
+        )
+        Text(
+            text = "开启、关闭两步验证或重置备用码，请前往网页端「个人设置 → 账号安全」操作。",
+            color = colors.ink3,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
+private fun TwoFactorStatus(uiState: AccountSecurityState) {
+    val colors = AppTheme.colors
+    val twoFa = uiState.twoFaStatus
+    val (statusLabel, level) = when {
+        twoFa == null -> "未知" to StatusLevel.None
+        twoFa.locked -> "已锁定" to StatusLevel.Crit
+        twoFa.enabled -> "已开启" to StatusLevel.Good
+        else -> "未开启" to StatusLevel.Off
+    }
+    // 无卡片：与下方设备列表同一层级，只靠留白分组。
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Shield,
+                    contentDescription = null,
+                    tint = colors.ink2,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "动态口令验证器",
+                    color = colors.ink,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            StatusBadge(text = statusLabel, level = level)
+        }
+        if (uiState.twoFaRefreshFailed) {
+            Text(
+                text = if (twoFa == null) "获取两步验证状态失败，下拉重试"
+                else "刷新失败，显示上次的验证信息，下拉重试",
+                color = colors.warn,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (twoFa?.enabled == true && twoFa.backupCodesRemaining != null) {
+            Text(
+                text = "剩余 ${twoFa.backupCodesRemaining} 个备用码",
+                color = colors.ink2,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        TwoFactorHint()
+    }
+}
+
+private fun LazyListScope.sessionList(
+    uiState: AccountSecurityState,
+    onRevoke: (Session) -> Unit,
+    onRevokeOthers: () -> Unit,
+) {
+    item(key = "sessions_header", contentType = "header") {
+        Spacer(Modifier.height(24.dp))
+        SectionHeader(
+            title = "登录设备",
+            count = uiState.sessions.size,
+            trailing = if (uiState.otherSessionCount > 0) {
+                {
+                    TextButton(
+                        onClick = onRevokeOthers,
+                        enabled = !uiState.isRevoking,
+                    ) {
+                        Text(
+                            text = if (uiState.isRevokingOthers) "处理中…" else "下线其他设备",
+                            color = if (uiState.isRevoking) AppTheme.colors.ink3 else AppTheme.colors.crit,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    if (uiState.sessions.isEmpty()) {
+        item(key = "sessions_empty", contentType = "empty") {
+            EmptyState(
+                title = "没有活跃会话",
+                description = "当前未查询到登录设备记录",
+            )
+        }
+    } else {
+        items(
+            items = uiState.sessions,
+            key = { it.sid },
+            contentType = { "session" },
+        ) { session ->
+            SessionRow(
+                session = session,
+                isRevoking = session.sid == uiState.revokingSid,
+                canRevoke = !uiState.isRevoking,
+                onRevoke = { onRevoke(session) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SecurityList(
+    uiState: AccountSecurityState,
+    listState: LazyListState,
+    onRevoke: (Session) -> Unit,
+    onRevokeOthers: () -> Unit,
+) {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().staggerIn(LocalListEnter.current, 0),
+        contentPadding = PaddingValues(bottom = 32.dp + navBarBottom),
+    ) {
+        item(key = "2fa_header", contentType = "header") {
+            SectionHeader(title = "两步验证（2FA）")
+        }
+
+        item(key = "2fa_card", contentType = "twofa") {
+            TwoFactorStatus(uiState)
+        }
+
+        sessionList(
+            uiState,
+            onRevoke = onRevoke,
+            onRevokeOthers = onRevokeOthers,
+        )
+    }
+}
+
+@Composable
+private fun SessionAction(
+    session: Session,
+    isRevoking: Boolean,
+    canRevoke: Boolean,
+    deviceLabel: String,
+    onRevoke: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    when {
+        session.current -> {
+            Text(
+                text = "当前设备",
+                color = colors.ink3,
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        isRevoking -> {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = colors.primary,
+            )
+        }
+        else -> {
+            Box(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.bg2)
+                    .clickable(enabled = canRevoke, onClick = onRevoke)
+                    .clearAndSetSemantics {
+                        contentDescription = "下线 $deviceLabel"
+                        role = Role.Button
+                        if (canRevoke) onClick { onRevoke(); true } else disabled()
+                    }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "下线",
+                    color = if (canRevoke) colors.ink else colors.ink3,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                )
+            }
+        }
     }
 }

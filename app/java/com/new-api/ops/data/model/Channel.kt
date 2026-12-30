@@ -1,10 +1,16 @@
 package com.newapi.ops.data.model
 
 import com.newapi.ops.data.AppJson
+import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.encoding.CompositeDecoder
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.decodeStructure
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -23,7 +29,7 @@ data class Channel(
     val status: Int = 1,
     val name: String = "",
     val weight: Int? = 0,
-    val priority: Long? = 0L,
+    val priority: Long? = null,
     @SerialName("test_time") val testTime: Long = 0L,
     @SerialName("response_time") val responseTime: Int = 0,
     @SerialName("base_url") val baseUrl: String? = null,
@@ -67,9 +73,6 @@ data class Channel(
     val isAutoDisabled: Boolean
         get() = status == STATUS_AUTO_DISABLED
 
-    val effectivePriority: Int
-        get() = (priority ?: 0L).coerceIn(-999L, 999L).toInt()
-
     val effectiveWeight: Int
         get() = (weight ?: 0).coerceAtLeast(0)
 
@@ -96,9 +99,12 @@ data class Channel(
         parsedOtherInfo?.get("status_time")?.jsonPrimitive?.longOrNull ?: 0L
     }
 
-    val mappingEntries: List<Pair<String, String>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        parseModelMapping(modelMapping)?.entries?.map { it.key to it.value }.orEmpty()
+    val parsedMapping: List<Pair<String, String>>? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        parseModelMapping(modelMapping)
     }
+
+    val mappingEntries: List<Pair<String, String>>
+        get() = parsedMapping.orEmpty()
 
     fun toUpdateRequest(
         name: String = this.name,
@@ -107,7 +113,7 @@ data class Channel(
         baseUrl: String? = this.baseUrl,
         models: String = this.models,
         group: String = this.group,
-        priority: Long = this.priority ?: 0L,
+        priority: Long? = this.priority,
         weight: Int = this.weight ?: 0,
         autoBan: Int = this.autoBan ?: 1,
         modelMapping: String? = this.modelMapping,
@@ -134,7 +140,7 @@ data class Channel(
         priority = priority,
         weight = weight,
         autoBan = autoBan,
-        modelMapping = modelMapping.orEmpty(),
+        modelMapping = modelMapping,
         statusCodeMapping = statusCodeMapping.orEmpty(),
         tag = tag.orEmpty(),
         testModel = testModel.orEmpty(),
@@ -154,19 +160,28 @@ data class Channel(
         const val STATUS_MANUAL_DISABLED = 2
         const val STATUS_AUTO_DISABLED = 3
 
-        fun parseModelMapping(raw: String?): Map<String, String>? {
-            if (raw.isNullOrBlank()) return emptyMap()
-            return runCatching {
-                val elem = AppJson.parseToJsonElement(raw)
-                if (elem !is JsonObject) return null
-                val out = LinkedHashMap<String, String>()
-                for ((k, v) in elem) {
-                    if (v !is JsonPrimitive || !v.isString) return null
-                    out[k] = v.content
-                }
-                out
-            }.getOrNull()
+        fun parseModelMapping(raw: String?): List<Pair<String, String>>? {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching { Json.decodeFromString(ModelMappingDecoder, raw) }.getOrNull()
         }
+    }
+}
+
+// Map 解码会静默覆盖同名键。按出现顺序保留每一对，让表单统一校验解码和去空白后的模型名。
+private object ModelMappingDecoder : DeserializationStrategy<List<Pair<String, String>>> {
+    override val descriptor = MapSerializer(String.serializer(), String.serializer()).descriptor
+
+    override fun deserialize(decoder: Decoder): List<Pair<String, String>> = decoder.decodeStructure(descriptor) {
+        val entries = mutableListOf<Pair<String, String>>()
+        while (true) {
+            val keyIndex = decodeElementIndex(descriptor)
+            if (keyIndex == CompositeDecoder.DECODE_DONE) break
+            val key = decodeStringElement(descriptor, keyIndex)
+            val valueIndex = decodeElementIndex(descriptor)
+            require(valueIndex == keyIndex + 1)
+            entries.add(key to decodeStringElement(descriptor, valueIndex))
+        }
+        entries
     }
 }
 
@@ -224,10 +239,10 @@ data class ChannelUpdateRequest(
     @SerialName("base_url") val baseUrl: String,
     val models: String,
     val group: String,
-    val priority: Long,
+    val priority: Long?,
     val weight: Int,
     @SerialName("auto_ban") val autoBan: Int,
-    @SerialName("model_mapping") val modelMapping: String,
+    @SerialName("model_mapping") val modelMapping: String?,
     @SerialName("status_code_mapping") val statusCodeMapping: String,
     val tag: String,
     @SerialName("test_model") val testModel: String,
