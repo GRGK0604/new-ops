@@ -246,7 +246,7 @@ internal fun ChannelPriorityWeightSection(
     onWeightChange: (Int) -> Unit,
 ) {
     val colors = AppTheme.colors
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth().keepInViewWhileEditing()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -256,6 +256,7 @@ internal fun ChannelPriorityWeightSection(
                 Stepper(
                     value = priority,
                     onValueChange = onPriorityChange,
+                    inputLabel = "优先级",
                     minValue = Long.MIN_VALUE,
                     maxValue = Long.MAX_VALUE,
                     modifier = Modifier.fillMaxWidth(),
@@ -266,6 +267,7 @@ internal fun ChannelPriorityWeightSection(
                 Stepper(
                     value = weight,
                     onValueChange = onWeightChange,
+                    inputLabel = "权重",
                     minValue = 0,
                     maxValue = 100,
                     modifier = Modifier.fillMaxWidth(),
