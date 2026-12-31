@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
+import com.newapi.ops.data.model.GeneratedCodesResult
 import com.newapi.ops.data.model.Redemption
 import com.newapi.ops.ui.common.PagingState
 import com.newapi.ops.ui.common.SheetSubmitState
@@ -46,12 +47,6 @@ enum class RedemptionStatusFilter(val label: String, val param: String?) {
 private data class RedemptionQuery(
     val keyword: String,
     val status: RedemptionStatusFilter,
-)
-
-data class GeneratedCodesResult(
-    val name: String,
-    val quota: Long,
-    val codes: List<String>,
 )
 
 data class RedemptionsState(
@@ -229,7 +224,7 @@ class RedemptionsViewModel(
         _state.update { it.copy(createSheet = it.createSheet.started()) }
         viewModelScope.launch {
             try {
-                val codes = apis.redemptionApi.createRedemptions(
+                val result = apis.redemptionApi.createRedemptions(
                     name = name,
                     count = count,
                     quota = quota,
@@ -238,11 +233,7 @@ class RedemptionsViewModel(
                 _state.update {
                     it.copy(
                         createSheet = it.createSheet.succeeded(),
-                        generatedResult = GeneratedCodesResult(
-                            name = name.trim(),
-                            quota = quota,
-                            codes = codes,
-                        ),
+                        generatedResult = result,
                         pendingPushResult = true,
                     )
                 }

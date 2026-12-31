@@ -41,6 +41,7 @@ import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.Motion
 import com.newapi.ops.util.formatDate
 import com.newapi.ops.util.formatRatio
+import com.newapi.ops.util.isTokensQuotaDisplay
 import com.newapi.ops.util.quotaCurrencySymbol
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -57,7 +58,7 @@ internal fun TokenQuotaFields(
     quotaTarget: RevealTarget,
 ) {
     val draft = uiState.draft
-    val isTokens = TokenFormViewModel.isTokensDisplay(siteStatus)
+    val isTokens = isTokensQuotaDisplay(siteStatus)
     val sym = quotaCurrencySymbol(siteStatus)
     Column(modifier = Modifier.revealTarget(quotaTarget)) {
         FieldLabel(if (uiState.isEdit) "剩余额度" else "额度")

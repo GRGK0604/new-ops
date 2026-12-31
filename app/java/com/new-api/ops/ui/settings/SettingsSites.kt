@@ -1,30 +1,15 @@
 package com.newapi.ops.ui.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.newapi.ops.data.model.Site
+import com.newapi.ops.ui.components.AddSiteRow
 import com.newapi.ops.ui.components.ConfirmDialog
 import com.newapi.ops.ui.components.SectionLabel
 import com.newapi.ops.ui.components.SiteRow
@@ -75,9 +60,9 @@ internal fun LazyListScope.siteSettings(
     }
 
     item(key = "site_add", contentType = "site_add") {
-        SettingsAddSiteRow(
+        AddSiteRow(
             onClick = onAddSite,
-            modifier = Modifier.padding(top = if (sites.isEmpty()) 2.dp else 4.dp),
+            modifier = Modifier.padding(top = if (sites.isEmpty()) 2.dp else 4.dp).bleedHorizontally(12.dp),
         )
     }
 }
@@ -106,45 +91,6 @@ internal fun ConfirmSiteRemoval(
                 onRemoveSite(pendingDelete)
             },
             onDismiss = onDismiss,
-        )
-    }
-}
-
-@Composable
-private fun SettingsAddSiteRow(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = AppTheme.colors
-    Row(
-        modifier = modifier
-            .bleedHorizontally(12.dp)
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.bg2),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = null,
-                tint = colors.ink2,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Text(
-            text = "添加站点",
-            color = colors.ink,
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
         )
     }
 }

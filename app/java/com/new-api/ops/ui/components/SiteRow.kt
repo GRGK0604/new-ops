@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Icon
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,4 +141,48 @@ fun SiteRow(
             )
         }
     }
+}
+
+@Composable
+internal fun AddSiteRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 12.dp,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AddSiteRowContent(34.dp, MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
+    }
+}
+
+@Composable
+internal fun AddSiteRowContent(avatarSize: Dp, titleStyle: TextStyle) {
+    val colors = AppTheme.colors
+    Box(
+        modifier = Modifier
+            .size(avatarSize)
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.bg2),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Default.Add,
+            contentDescription = null,
+            tint = colors.ink2,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+    Text(
+        text = "添加站点",
+        color = colors.ink,
+        style = titleStyle,
+    )
 }

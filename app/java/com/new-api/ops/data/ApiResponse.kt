@@ -38,6 +38,7 @@ open class ApiException(
     val code: String? = null,
     val httpStatus: Int = 0,
     val errorMessage: String? = null,
+    internal val errorData: JsonElement? = null,
 ) : Exception(message)
 
 internal fun nestedErrorMessage(root: JsonObject): String? =
@@ -158,7 +159,13 @@ internal fun <T> Json.parseApiResponse(
     if (!res.isSuccessful || success == false) {
         val errMsg = knownErrorCodeMessage(code)
             ?: message.ifBlank { httpStatusMessage(httpStatus) }
-        return Result.failure(ApiException(errMsg, code, httpStatus, errorMessage = nestedErrorMessage(rootObj)))
+        return Result.failure(
+            ApiException(
+                errMsg, code, httpStatus,
+                errorMessage = nestedErrorMessage(rootObj),
+                errorData = if (rootObj["success"] == JsonPrimitive(false)) rootObj["data"] else null,
+            ),
+        )
     }
 
     if (requiresSuccess && rootObj["success"] != JsonPrimitive(true)) {

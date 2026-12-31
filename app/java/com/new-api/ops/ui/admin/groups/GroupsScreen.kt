@@ -153,7 +153,7 @@ private fun GroupList(
 
             itemsIndexed(
                 items = uiState.groups,
-                key = { _, g -> g.name },
+                key = { _, g -> "group:${g.name}" },
                 contentType = { _, _ -> "group" },
             ) { index, g ->
                 val chLabel = uiState.channelCountLabel(g.name)
@@ -197,11 +197,13 @@ private fun GroupDialogs(
             channelCountLabel = uiState.channelCountLabel(draft.name),
             userCountLabel = uiState.userCountLabel(draft.name),
             readOnly = readOnly,
+            configError = uiState.error,
+            onRetryConfig = if (uiState.isRefreshing) null else viewModel::refresh,
             submitState = uiState.sheet,
             onChange = viewModel::setGroupDraft,
             onViewChannels = { close { onViewChannels(draft.name) } },
             onDelete = if (allowDelete) ({ close { groupToDelete = draft.name } }) else null,
-            onSave = if (draft.isNew) viewModel::createGroup else viewModel::updateGroup,
+            onSave = viewModel::saveGroup,
             onDismiss = { viewModel.setGroupDraft(null) },
         )
     }

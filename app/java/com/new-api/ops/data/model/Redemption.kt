@@ -50,6 +50,14 @@ data class CreateRedemptionRequest(
     @SerialName("expired_time") val expiredTime: Long = 0L,
 )
 
+class GeneratedCodesResult(
+    val name: String,
+    val quota: Long,
+    val requestedCount: Int,
+    val codes: List<String>,
+    val warning: String?,
+)
+
 @Serializable
 data class UpdateRedemptionStatusRequest(
     val id: Long,

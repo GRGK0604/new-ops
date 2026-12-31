@@ -253,10 +253,6 @@ class LogsViewModel(
     private fun legacyCategory(category: AuditCategory?): AuditCategory? =
         category.takeIf { it == AuditCategory.Login }
 
-    /** 「管理」下搜索框匹配的字段（与首屏提交时的重算共用同一套规则）。 */
-    private fun auditSearchFieldFor(st: LogsState, query: String): AuditSearchField =
-        auditSearchFieldForState(st, query)
-
     /** 旧版接口下普通用户的「管理」没有可搜的字段：收起搜索并清空搜索词。 */
     private fun withoutUnsupportedSearch(st: LogsState): LogsState =
         if (st.canSearch) st else st.copy(isSearching = false, searchQuery = "", searchField = LogSearchField.Model)

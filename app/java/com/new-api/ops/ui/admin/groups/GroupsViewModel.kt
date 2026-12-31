@@ -150,48 +150,36 @@ class GroupsViewModel(
         return name == null || current.groups.any { it.name == name && (deleting || it.ratio != null) }
     }
 
-    fun createGroup(name: String, ratio: Double, desc: String, usable: Boolean) {
-        if (!canWrite()) return
+    fun saveGroup(name: String, ratio: Double, desc: String, usable: Boolean) {
+        val draft = _state.value.groupDraft ?: return
+        if (!canWrite(if (draft.isNew) null else name)) return
+        val action = if (draft.isNew) "创建" else "保存"
         reads.invalidate()
         _state.update { it.copy(isSaving = true, isRefreshing = false, sheet = it.sheet.started()) }
         viewModelScope.launch {
             try {
-                apis.groupApi.createGroup(name = name, ratio = ratio, desc = desc, usable = usable)
+                if (draft.isNew) {
+                    apis.groupApi.createGroup(name, ratio, desc, usable)
+                } else {
+                    apis.groupApi.updateGroup(name, ratio, desc, usable)
+                }
                 session.notifyChannelsChanged()
                 _state.update { it.copy(sheet = it.sheet.succeeded()) }
-                emitSnackbar("已创建分组「$name」")
+                emitSnackbar("已${action}分组「$name」")
                 load(showSkeleton = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PartialSaveException) {
+                // 倍率已写入就已创建分组。保留说明和可选开关，重试时只更新差异。
+                val retryDraft = if (draft.isNew && GroupApi.KEY_GROUP_RATIO in e.savedKeys) {
+                    draft.copy(name = name, isNew = false)
+                } else draft
+                _state.update {
+                    it.copy(groupDraft = retryDraft, sheet = it.sheet.failed(e.describe(GroupApi::optionLabel)))
+                }
                 onPartialSave()
-                _state.update { it.copy(sheet = it.sheet.failed(e.describe(GroupApi::optionLabel))) }
             } catch (e: Exception) {
-                _state.update { it.copy(sheet = it.sheet.failed(shortenServerMessage(e.message ?: "创建分组失败"))) }
-            } finally {
-                _state.update { it.copy(isSaving = false, sheet = it.sheet.idle()) }
-            }
-        }
-    }
-
-    fun updateGroup(name: String, ratio: Double, desc: String, usable: Boolean) {
-        if (!canWrite(name)) return
-        reads.invalidate()
-        _state.update { it.copy(isSaving = true, isRefreshing = false, sheet = it.sheet.started()) }
-        viewModelScope.launch {
-            try {
-                apis.groupApi.updateGroup(name = name, ratio = ratio, desc = desc, usable = usable)
-                session.notifyChannelsChanged()
-                _state.update { it.copy(sheet = it.sheet.succeeded()) }
-                emitSnackbar("已保存分组「$name」")
-                load(showSkeleton = false)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: PartialSaveException) {
-                onPartialSave()
-                _state.update { it.copy(sheet = it.sheet.failed(e.describe(GroupApi::optionLabel))) }
-            } catch (e: Exception) {
-                _state.update { it.copy(sheet = it.sheet.failed(shortenServerMessage(e.message ?: "保存分组失败"))) }
+                _state.update { it.copy(sheet = it.sheet.failed(shortenServerMessage(e.message ?: "${action}分组失败"))) }
             } finally {
                 _state.update { it.copy(isSaving = false, sheet = it.sheet.idle()) }
             }

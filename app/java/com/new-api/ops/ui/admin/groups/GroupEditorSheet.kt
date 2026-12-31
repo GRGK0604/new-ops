@@ -65,6 +65,8 @@ fun GroupEditorSheet(
     channelCountLabel: String = "",
     userCountLabel: String = "",
     readOnly: Boolean = false,
+    configError: String? = null,
+    onRetryConfig: (() -> Unit)? = null,
     onViewChannels: AppSheetScope.() -> Unit = {},
     onDelete: (AppSheetScope.() -> Unit)? = null,
 ) {
@@ -92,6 +94,15 @@ fun GroupEditorSheet(
             GroupEditorFields(draft, isNew, isSaving, readOnly, ratioPreview, parsedRatio, onChange)
             if (!isNew) GroupChannelLink(channelCountLabel, onViewChannels)
             displayError?.let { Text(it, color = AppTheme.colors.crit, style = MaterialTheme.typography.labelSmall) }
+            if (configError != null) {
+                Text("读取分组配置失败，$configError", color = AppTheme.colors.crit, style = MaterialTheme.typography.labelSmall)
+                AppSecondaryButton(
+                    text = if (onRetryConfig == null) "正在重新加载…" else "重新加载分组配置",
+                    onClick = { onRetryConfig?.invoke() },
+                    enabled = onRetryConfig != null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             GroupEditorActions(
                 draft = draft,
                 isNew = isNew,

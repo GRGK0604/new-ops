@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newapi.ops.data.model.Site
 import com.newapi.ops.data.model.SiteStatus
+import com.newapi.ops.ui.components.AddSiteRowContent
 import com.newapi.ops.ui.components.SiteAvatar
 import com.newapi.ops.ui.components.SiteRowLabels
 import com.newapi.ops.ui.components.siteSubtitle
@@ -256,24 +256,9 @@ private fun DrawerAddSiteRow(onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.bg2),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = null,
-                tint = colors.ink2,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Text(
-            text = "添加站点",
-            color = colors.ink,
-            style = MaterialTheme.typography.bodyMedium.copy(
+        AddSiteRowContent(
+            avatarSize = 32.dp,
+            titleStyle = MaterialTheme.typography.bodyMedium.copy(
                 fontSize = 14.5.sp,
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.Medium,

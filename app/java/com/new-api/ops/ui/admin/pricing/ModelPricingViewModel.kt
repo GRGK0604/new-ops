@@ -87,10 +87,7 @@ data class ModelPricingState(
     val isSearching: Boolean = false,
     val filter: PricingFilter = PricingFilter.All,
     val message: UiMessage? = null,
-) {
-    val isSaving: Boolean
-        get() = editSheet.isSubmitting
-}
+)
 
 class ModelPricingViewModel(
     private val json: Json,
@@ -445,6 +442,8 @@ class ModelPricingViewModel(
             return when {
                 base.startsWith("claude") || lower.startsWith("anthropic.") || lower.startsWith("anthropic/") ->
                     ModelVendorGroup.Anthropic
+                lower.startsWith("openai/") -> ModelVendorGroup.OpenAI
+                lower.startsWith("google/") || base.startsWith("text-embedding-00") -> ModelVendorGroup.Google
                 base.startsWith("gpt-") ||
                     base.startsWith("chatgpt-") ||
                     OPENAI_REASONING_REGEX.matches(base) ||
@@ -457,17 +456,14 @@ class ModelPricingViewModel(
                     base.startsWith("omni-moderation") ||
                     base.startsWith("text-moderation") ||
                     base.startsWith("babbage") ||
-                    base.startsWith("davinci") ||
-                    lower.startsWith("openai/") ->
+                    base.startsWith("davinci") ->
                     ModelVendorGroup.OpenAI
                 base.startsWith("gemini") ||
                     base.startsWith("gemma") ||
                     base.startsWith("palm") ||
                     base.startsWith("learnlm") ||
                     base.startsWith("imagen") ||
-                    base.startsWith("veo") ||
-                    base.startsWith("text-embedding-00") ||
-                    lower.startsWith("google/") ->
+                    base.startsWith("veo") ->
                     ModelVendorGroup.Google
                 base.startsWith("deepseek") || lower.startsWith("deepseek") ->
                     ModelVendorGroup.DeepSeek

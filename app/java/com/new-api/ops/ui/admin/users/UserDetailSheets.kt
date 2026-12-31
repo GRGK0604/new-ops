@@ -28,6 +28,7 @@ import com.newapi.ops.util.displayAmountToQuotaOrNull
 import com.newapi.ops.util.formatNumber
 import com.newapi.ops.util.formatQuota
 import com.newapi.ops.util.formatRatio
+import com.newapi.ops.util.isTokensQuotaDisplay
 import com.newapi.ops.util.quotaCurrencySymbol
 import com.newapi.ops.util.quotaCurrencyUnitLabel
 
@@ -208,8 +209,9 @@ private fun QuotaPresets(
     symbol: String,
     onAmountChange: (String) -> Unit,
 ) {
-    val quickValues = remember(status?.quotaDisplayType) {
-        if (status?.quotaDisplayType.equals("TOKENS", ignoreCase = true)) {
+    val isTokens = isTokensQuotaDisplay(status)
+    val quickValues = remember(isTokens) {
+        if (isTokens) {
             listOf(100_000, 500_000, 1_000_000, 5_000_000)
         } else {
             listOf(5, 10, 50, 100)

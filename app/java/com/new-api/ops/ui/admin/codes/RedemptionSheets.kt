@@ -44,6 +44,7 @@ import com.newapi.ops.util.displayAmountToQuotaOrNull
 import com.newapi.ops.util.formatDateTime
 import com.newapi.ops.util.formatNumber
 import com.newapi.ops.util.formatQuota
+import com.newapi.ops.util.isTokensQuotaDisplay
 import com.newapi.ops.util.quotaCurrencySymbol
 import com.newapi.ops.util.quotaCurrencyUnitLabel
 
@@ -148,8 +149,9 @@ internal fun CreateRedemptionSheet(
         "90 天" to 90L * 86_400L,
     )
     val symbol = quotaCurrencySymbol(status)
-    val quickAmounts = remember(status?.quotaDisplayType) {
-        if (status?.quotaDisplayType.equals("TOKENS", ignoreCase = true)) {
+    val isTokens = isTokensQuotaDisplay(status)
+    val quickAmounts = remember(isTokens) {
+        if (isTokens) {
             listOf(100_000, 500_000, 1_000_000, 5_000_000)
         } else {
             listOf(5, 10, 20, 50, 100)

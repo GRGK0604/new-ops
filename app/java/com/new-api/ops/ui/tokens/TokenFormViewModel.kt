@@ -91,7 +91,7 @@ class TokenFormViewModel(
                         QuotaPreset.Unlimited to ""
                     } else {
                         val disp = quotaDisplayValue(existing.remainQuota.coerceAtLeast(0L), siteStatus)
-                        val formatted = if (isTokensDisplay(siteStatus)) {
+                        val formatted = if (isTokensQuotaDisplay(siteStatus)) {
                             existing.remainQuota.coerceAtLeast(0L).toString()
                         } else {
                             String.format(Locale.US, "%.6f", disp).trimEnd('0').trimEnd('.')
@@ -480,11 +480,9 @@ class TokenFormViewModel(
     }
 
     companion object {
-        fun isTokensDisplay(status: SiteStatus?): Boolean = isTokensQuotaDisplay(status)
-
         fun presetDisplayAmount(preset: QuotaPreset, status: SiteStatus?): Double? {
             val base = preset.amount ?: return null
-            return if (isTokensDisplay(status)) base * 100_000.0 else base
+            return if (isTokensQuotaDisplay(status)) base * 100_000.0 else base
         }
 
         /** 令牌额度不能为负；换算失败（非有限数或越界）返回 null。换算本身走公共的 [displayAmountToQuotaOrNull]。 */

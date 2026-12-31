@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.newapi.ops.data.model.GeneratedCodesResult
 import com.newapi.ops.data.model.SiteStatus
 import com.newapi.ops.ui.components.AppPrimaryButton
 import com.newapi.ops.ui.components.AppSecondaryButton
@@ -55,9 +57,6 @@ import com.newapi.ops.util.copyToClipboard
 import com.newapi.ops.util.formatQuota
 import kotlinx.coroutines.launch
 
-/**
- * 原型 `codeGenDo` 全屏生成结果页：推入展示 56dp 绿色勾选圆标、摘要、全部兑换码，底部「完成 + 复制全部」。
- */
 @Composable
 fun GeneratedCodesResultScreen(
     result: GeneratedCodesResult?,
@@ -157,23 +156,25 @@ private fun GeneratedCodeActions(
 @Composable
 private fun GeneratedCodeSummary(active: GeneratedCodesResult, siteStatus: SiteStatus?) {
     val colors = AppTheme.colors
+    val complete = active.warning == null
     Box(
         modifier = Modifier
             .size(56.dp)
             .clip(CircleShape)
-            .background(colors.primarySoft),
+            .background(if (complete) colors.primarySoft else colors.critSoft),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Default.Check,
+            imageVector = if (complete) Icons.Default.Check else Icons.Default.Warning,
             contentDescription = null,
-            tint = colors.primary,
+            tint = if (complete) colors.primary else colors.crit,
             modifier = Modifier.size(30.dp),
         )
     }
     Spacer(Modifier.height(12.dp))
     Text(
-        text = "已生成 ${active.codes.size} 个兑换码",
+        text = if (complete) "已生成 ${active.codes.size} 个兑换码"
+        else "申请 ${active.requestedCount} 个，收到 ${active.codes.size} 个兑换码",
         color = colors.ink,
         style = MaterialTheme.typography.titleLarge.copy(
             fontSize = 20.sp,
@@ -188,6 +189,15 @@ private fun GeneratedCodeSummary(active: GeneratedCodesResult, siteStatus: SiteS
         style = MaterialTheme.typography.bodyMedium.tabular(),
         textAlign = TextAlign.Center,
     )
+    active.warning?.let { warning ->
+        Text(
+            text = "$warning。请先保存下方兑换码，核对列表后再补充生成。",
+            color = colors.crit,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
     Spacer(Modifier.height(20.dp))
 }
 

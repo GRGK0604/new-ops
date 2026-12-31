@@ -7,8 +7,8 @@ import com.newapi.ops.data.model.LogEntry
 import com.newapi.ops.data.model.LogQueryFilter
 import com.newapi.ops.data.model.LogStat
 import com.newapi.ops.data.model.LogType
-import com.newapi.ops.ui.common.PagingState
 import com.newapi.ops.ui.state.paging.PageBatch
+import com.newapi.ops.ui.state.paging.PageLoaded
 import com.newapi.ops.util.runSuspendCatching
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -26,11 +26,19 @@ internal data class LogPageQuery(
     val legacyManage: Boolean = false,
 )
 
-/** 空页也会结束分页，必须同时核对实际条数，不能把部分结果当成全量。 */
-internal fun RawLogSnapshot.resolveErrorCount(known: Long?, paging: PagingState): Long? {
-    if (known != null) return known
-    if (paging.hasMore || entries.size.toLong() != paging.totalCount) return null
-    return entries.count { it.entry.isError }.toLong()
+internal data class LogTotals(val stat: LogStat? = null, val errors: Long? = null)
+
+/** 空页也会结束分页，只有条数完整时才能用本地记录补齐 Request ID 消耗和未知错误数。 */
+internal fun RawLogSnapshot.resolveTotals(
+    loaded: PageLoaded<LogPageQuery, LogEntry>,
+    known: LogTotals,
+): LogTotals {
+    if (loaded.paging.hasMore || entries.size.toLong() != loaded.paging.totalCount) return known
+    val stat = if (known.stat == null && loaded.query.filter.requestId != null) {
+        LogStat(quota = entries.sumOf { if (it.entry.isError) 0L else it.entry.quota })
+    } else known.stat
+    val errors = known.errors ?: entries.count { it.entry.isError }.toLong()
+    return LogTotals(stat, errors)
 }
 
 /** 已提交的审计日志查询。[wantAll] 为管理员：先走 `/api/audit`，没有权限时退回 `/api/audit/self`。 */
@@ -100,14 +108,14 @@ internal fun buildAuditQuery(cur: LogsState, isAdmin: Boolean, forcedSelf: Boole
     )
 }
 
-internal data class LogSummary(val batch: PageBatch<LogEntry>, val stat: LogStat?, val errors: Long?)
+internal data class LogSummary(val batch: PageBatch<LogEntry>, val totals: LogTotals)
 
 internal suspend fun LogApi.loadLogSummary(q: LogPageQuery, page: Int, pageSize: Int): LogSummary {
-    if (q.emptyWildcardOnly) return LogSummary(PageBatch(emptyList(), 0L), null, 0L)
+    if (q.emptyWildcardOnly) return LogSummary(PageBatch(emptyList(), 0L), LogTotals(errors = 0L))
     val filter = q.filter
     if (q.legacyManage) {
         val data = list(q.isAdmin, page, pageSize, filter)
-        return LogSummary(PageBatch(data.items, data.total), null, 0L)
+        return LogSummary(PageBatch(data.items, data.total), LogTotals(errors = 0L))
     }
     val (pageData, stat, errCount) = coroutineScope {
         val pageDef = async {
@@ -133,5 +141,5 @@ internal suspend fun LogApi.loadLogSummary(q: LogPageQuery, page: Int, pageSize:
         Triple(pageDef.await(), statDef.await(), errDef.await())
     }
     val errors = if (filter.type == LogType.Error.code) pageData.total else errCount
-    return LogSummary(PageBatch(pageData.items, pageData.total), stat, errors)
+    return LogSummary(PageBatch(pageData.items, pageData.total), LogTotals(stat, errors))
 }

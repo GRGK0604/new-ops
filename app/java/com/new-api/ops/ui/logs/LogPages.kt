@@ -5,7 +5,6 @@ import com.newapi.ops.SiteSession
 import com.newapi.ops.data.AuditApiMissingException
 import com.newapi.ops.data.model.AuditLogEntry
 import com.newapi.ops.data.model.LogEntry
-import com.newapi.ops.data.model.LogStat
 import com.newapi.ops.data.model.SiteStatus
 import com.newapi.ops.ui.common.UiMessage
 import com.newapi.ops.ui.state.paging.PageBatch
@@ -134,8 +133,7 @@ internal class LogPages(
         val isAdmin = site.isAdmin
         val cur = _state.value
         val pageQuery = buildLogQuery(cur, isAdmin)
-        var stat: LogStat? = null
-        var errors: Long? = null
+        var totals = LogTotals()
 
         pager.reload(
             query = pageQuery,
@@ -147,11 +145,10 @@ internal class LogPages(
             },
             fetchPage = { q, page ->
                 val first = apis.logApi.loadLogSummary(q, page, PAGE_SIZE)
-                stat = first.stat
-                errors = first.errors
+                totals = first.totals
                 first.batch
             },
-            onLoaded = { loaded -> commitLogs(loaded, stat, errors) },
+            onLoaded = { loaded -> commitLogs(loaded, totals) },
             onError = { msg, sk ->
                 _state.update {
                     it.copy(
@@ -170,14 +167,13 @@ internal class LogPages(
 
     private suspend fun commitLogs(
         loaded: PageLoaded<LogPageQuery, LogEntry>,
-        fetchedStat: LogStat?,
-        fetchedErrorCount: Long?,
+        fetched: LogTotals,
     ) {
         val q = loaded.query
         val items = loaded.items
         val siteStatus = container.statuses.value[siteId]
         val nextVersion = rawSnapshot.version + 1
-        val (snapshot, sections, errorCount) = withContext(Dispatchers.Default) {
+        val (snapshot, sections, totals) = withContext(Dispatchers.Default) {
             val batch = LogSectionPresenter.indexBatch(items, q.isAdmin)
             val snap = RawLogSnapshot(
                 version = nextVersion,
@@ -186,18 +182,13 @@ internal class LogPages(
                 entryByKey = batch.entryByKey,
             )
             val projected = LogSectionPresenter.presentAll(snap, siteStatus)
-            Triple(snap, projected, snap.resolveErrorCount(fetchedErrorCount, loaded.paging))
+            Triple(snap, projected, snap.resolveTotals(loaded, fetched))
         }
         reprojectJob?.cancel()
         rawSnapshot = snapshot
         presentedStatus = siteStatus
         clearAuditSnapshot()
 
-        val effectiveStat = fetchedStat ?: if (q.filter.requestId != null && !loaded.paging.hasMore) {
-            LogStat(quota = items.sumOf { if (it.isError) 0L else it.quota }, rpm = 0L, tpm = 0L)
-        } else {
-            null
-        }
         _state.update { st ->
             val mergedModels = (st.modelOptions + items.map { it.modelName }.filter { it.isNotBlank() }).distinct().sorted()
             val mergedTokens = (st.tokenOptions + items.map { it.tokenName }.filter { it.isNotBlank() }).distinct().sorted()
@@ -209,9 +200,9 @@ internal class LogPages(
                 showingLegacyManage = q.legacyManage,
                 auditSections = emptyList(),
                 auditFailureCount = null,
-                stat = effectiveStat,
-                liveRate = fetchedStat?.let { LiveRate(rpm = it.rpm, tpm = it.tpm) },
-                errorCount = errorCount,
+                stat = totals.stat,
+                liveRate = fetched.stat?.let { LiveRate(rpm = it.rpm, tpm = it.tpm) },
+                errorCount = totals.errors,
                 resultMatchHint = q.matchHint,
                 modelOptions = mergedModels,
                 tokenOptions = mergedTokens,
@@ -245,10 +236,10 @@ internal class LogPages(
                 val baseSections = _state.value.sections
                 val baseSectionsVersion = _state.value.sectionsVersion
                 val baseStatus = presentedStatus
-                val knownErrorCount = _state.value.errorCount
+                val known = LogTotals(_state.value.stat, _state.value.errorCount)
                 val siteStatus = container.statuses.value[siteId]
 
-                val (nextSnapshot, mergedSections, errorCount) = withContext(Dispatchers.Default) {
+                val (nextSnapshot, mergedSections, totals) = withContext(Dispatchers.Default) {
                     val batch = LogSectionPresenter.indexBatch(loaded.items, loaded.query.isAdmin, baseSnapshot.entryByKey.keys)
                     val snapshot = baseSnapshot.copy(
                         version = baseSnapshot.version + 1,
@@ -265,7 +256,7 @@ internal class LogPages(
                     } else {
                         LogSectionPresenter.presentAll(snapshot, siteStatus)
                     }
-                    Triple(snapshot, secs, snapshot.resolveErrorCount(knownErrorCount, loaded.paging))
+                    Triple(snapshot, secs, snapshot.resolveTotals(loaded, known))
                 }
 
                 // 期间如果原始快照已经被新一轮 reload 替换，直接丢弃这次过期追加。
@@ -278,7 +269,8 @@ internal class LogPages(
                         paging = loaded.paging,
                         sections = mergedSections,
                         sectionsVersion = nextSnapshot.version,
-                        errorCount = errorCount,
+                        stat = totals.stat,
+                        errorCount = totals.errors,
                     )
                 }
                 val latestStatus = container.statuses.value[siteId]

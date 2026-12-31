@@ -189,7 +189,15 @@ class SystemSettingsViewModel(
 
     fun updateCheckinQuotaRange(minQuota: Long, maxQuota: Long) {
         val current = _state.value
-        val desired = mapOf(KEY_CHECKIN_MIN to minQuota.toString(), KEY_CHECKIN_MAX to maxQuota.toString())
+        val minimum = KEY_CHECKIN_MIN to minQuota.toString()
+        val maximum = KEY_CHECKIN_MAX to maxQuota.toString()
+        // 逐键写入时先扩大区间。上次上限写入结果未知时，用已确认的下限判断能否先写上限。
+        val maxFirst = if (KEY_CHECKIN_MAX in unconfirmedCheckinKeys) {
+            maxQuota >= current.longOf(KEY_CHECKIN_MIN)
+        } else {
+            minQuota > current.longOf(KEY_CHECKIN_MAX)
+        }
+        val desired = if (maxFirst) mapOf(maximum, minimum) else mapOf(minimum, maximum)
         if (current.sheet.isSubmitting || desired.keys.any { it in current.savingKeys }) return
         val writes = desired.filter { (key, value) ->
             key in unconfirmedCheckinKeys || current.options[key] != value

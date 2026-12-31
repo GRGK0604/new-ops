@@ -109,9 +109,9 @@ internal fun LogsState.withAuditScope(scope: AuditScope): LogsState {
         auditSelfOnly = selfOnly,
         auditUsername = if (selfOnly) "" else auditUsername,
     )
-    return next.copy(auditSearchField = auditSearchFieldForState(next, next.searchQuery))
+    return next.copy(auditSearchField = auditSearchFieldFor(next, next.searchQuery))
 }
 
 /** 「管理」下搜索框匹配的字段。旧版接口只能按用户名查（管理日志没有 Request ID）。 */
-internal fun auditSearchFieldForState(state: LogsState, query: String): AuditSearchField =
+internal fun auditSearchFieldFor(state: LogsState, query: String): AuditSearchField =
     if (state.manageLegacy) AuditSearchField.Username else LogQueryResolver.detectAuditSearchField(query, state.canFilterAuditUser)
