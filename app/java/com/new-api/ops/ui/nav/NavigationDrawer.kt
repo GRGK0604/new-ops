@@ -1,6 +1,6 @@
 package com.newapi.ops.ui.nav
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -41,6 +41,7 @@ import com.newapi.ops.ui.components.onBlankTap
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.Motion
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -62,19 +63,18 @@ class AppDrawerState {
     val isOpen: Boolean
         get() = targetOpen
 
-    suspend fun open() {
-        targetOpen = true
-        coroutineScope {
-            launch { progress.animateTo(1f, Motion.moveTween(Motion.Slow)) }
-            launch { scrimProgress.animateTo(1f, Motion.standardTween(Motion.Slow)) }
-        }
-    }
+    suspend fun open() = animateTo(true)
 
-    suspend fun close() {
-        targetOpen = false
+    suspend fun close() = animateTo(false)
+
+    private suspend fun animateTo(open: Boolean) {
+        targetOpen = open
+        val target = if (open) 1f else 0f
+        val distance = maxOf(abs(target - progress.value), abs(target - scrimProgress.value))
+        val duration = Motion.settleDuration(distance)
         coroutineScope {
-            launch { progress.animateTo(0f, Motion.moveTween(Motion.Slow)) }
-            launch { scrimProgress.animateTo(0f, Motion.standardTween(Motion.Slow)) }
+            launch { progress.animateTo(target, Motion.moveTween(duration)) }
+            launch { scrimProgress.animateTo(target, Motion.standardTween(duration)) }
         }
     }
 
@@ -108,7 +108,6 @@ private class DrawerDragQueue {
     }
 
     fun settle(velocityPxPerSec: Float) {
-        pendingSnap = null
         pendingSettleVelocity = velocityPxPerSec
         signal.trySend(Unit)
     }
@@ -116,19 +115,17 @@ private class DrawerDragQueue {
     suspend fun consume(drawerState: AppDrawerState, velocityThresholdPxPerSec: Float) = coroutineScope {
         var settleJob: Job? = null
         for (ignored in signal) {
-            val settleVelocity = pendingSettleVelocity
-            if (settleVelocity != null) {
-                pendingSettleVelocity = null
-                settleJob?.cancel()
-                settleJob = launch { drawerState.settle(settleVelocity, velocityThresholdPxPerSec) }
-                continue
-            }
+            // 同一帧的最后一次移动和抬手可能合并成一个信号，先应用位置再判定落点。
             val snapFraction = pendingSnap
-            if (snapFraction != null) {
-                pendingSnap = null
-                settleJob?.cancel()
-                settleJob = null
-                drawerState.snapTo(snapFraction)
+            val settleVelocity = pendingSettleVelocity
+            // 已唤醒的接收方和缓冲区可能各有一个信号，空信号不能打断刚启动的归位。
+            if (snapFraction == null && settleVelocity == null) continue
+            pendingSnap = null
+            pendingSettleVelocity = null
+            settleJob?.cancel()
+            if (snapFraction != null) drawerState.snapTo(snapFraction)
+            settleJob = settleVelocity?.let { velocity ->
+                launch { drawerState.settle(velocity, velocityThresholdPxPerSec) }
             }
         }
     }
@@ -223,7 +220,7 @@ private suspend fun PointerInputScope.trackDrawerDrag(
         var totalDx = 0f
         var totalDy = 0f
         var dragging = false
-        val startProgress = drawerState.progress.value
+        var startProgress = 0f
         val velocityTracker = VelocityTracker()
         velocityTracker.addPosition(down.uptimeMillis, down.position)
 
@@ -257,6 +254,7 @@ private suspend fun PointerInputScope.trackDrawerDrag(
 
                 val validDir = if (wasOpen) totalDx < 0f else totalDx > 0f
                 if (absX > absY * 1.3f && validDir) {
+                    startProgress = drawerState.progress.value
                     dragging = true
                     if (!wasOpen) {
                         dismissInput()
@@ -289,8 +287,22 @@ private fun DrawerOverlay(
     val drawerShape = remember { RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp) }
     val shadowAlpha = if (colors.isDark) 0.50f else 0.18f
     if (drawerState.isVisible) {
-        BackHandler(enabled = drawerState.isOpen) {
-            scope.launch { drawerState.close() }
+        PredictiveBackHandler(enabled = drawerState.isOpen) { events ->
+            // 打开动画中也能开始返回，此时抽屉和遮罩可能处于不同进度。
+            val start = drawerState.progress.value
+            val scrimStart = drawerState.scrimProgress.value
+            try {
+                events.collect { event ->
+                    if (!drawerState.isOpen) return@collect
+                    val remaining = 1f - event.progress.coerceIn(0f, 1f)
+                    drawerState.progress.snapTo(start * remaining)
+                    drawerState.scrimProgress.snapTo(scrimStart * remaining)
+                }
+                scope.launch { if (drawerState.isOpen) drawerState.close() }
+            } catch (e: CancellationException) {
+                scope.launch { if (drawerState.isOpen) drawerState.open() }
+                throw e
+            }
         }
 
         // Scrim overlay. It only takes touches while the drawer is meant to be open: then it covers the page

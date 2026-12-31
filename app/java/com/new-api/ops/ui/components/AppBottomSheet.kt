@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,11 +67,10 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.newapi.ops.ui.common.SheetSubmitState
 import com.newapi.ops.ui.theme.AppTheme
-import com.newapi.ops.ui.theme.EaseEmphasized
 import com.newapi.ops.ui.theme.Motion
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private val SheetTitleStyle = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 24.sp)
@@ -166,7 +166,7 @@ fun AppBottomSheet(
         SheetInputEffects(controller)
         val backProgress = rememberSheetBackProgress(controller)
         Box(Modifier.fillMaxSize()) {
-            SheetScrim(controller = controller, color = colors.scrim)
+            SheetScrim(controller = controller, color = colors.scrim, backProgress = backProgress)
             SheetLayout(
                 controller = controller,
                 tall = tall,
@@ -226,14 +226,16 @@ private fun rememberSheetBackProgress(controller: AppSheetController): () -> Flo
         try {
             events.collect { event ->
                 if (controller.dismissEnabled && !controller.isClosing) {
-                    backProgress.snapTo(EaseEmphasized.transform(event.progress))
+                    backProgress.snapTo(event.progress.coerceIn(0f, 1f))
                 }
             }
             controller.dismiss()
-            scope.launch { backProgress.animateTo(0f, Motion.moveTween()) }
-        } catch (e: CancellationException) {
-            scope.launch { backProgress.animateTo(0f, Motion.moveTween()) }
-            throw e
+        } finally {
+            if (backProgress.value > 0f) scope.launch {
+                // 正常关闭时保持缩放，避免下滑途中又放大。手势取消或收起被打断时才回正。
+                snapshotFlow { controller.isClosing }.first { !it }
+                backProgress.animateTo(0f, Motion.moveTween(Motion.Medium))
+            }
         }
     }
     return { backProgress.value }
@@ -260,11 +262,13 @@ private fun SheetWindowAppearance(isDark: Boolean) {
 
 /** 遮罩：浓度跟着弹层位置走；轻点关闭，按在遮罩上滑动不算（[onBlankTap] 看位移和是否被消费）。 */
 @Composable
-private fun SheetScrim(controller: AppSheetController, color: Color) {
+private fun SheetScrim(controller: AppSheetController, color: Color, backProgress: () -> Float) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .drawBehind { drawRect(color = color, alpha = controller.scrimFraction()) }
+            .drawBehind {
+                drawRect(color = color, alpha = controller.scrimFraction() * (1f - 0.25f * backProgress()))
+            }
             .onBlankTap { if (!controller.isClosing) controller.dismiss() }
             .semantics {
                 if (!controller.dismissEnabled) return@semantics

@@ -1,7 +1,5 @@
 package com.newapi.ops.ui.theme
 
-import android.content.Context
-import android.provider.Settings
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
@@ -11,9 +9,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 val EaseEmphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 val EaseExit = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
@@ -24,6 +24,7 @@ object Motion {
     const val Medium = 200
     const val Slow = 300
     const val SearchClose = 260
+    const val TapMinAlpha = 0.2f
     const val FexpStaggerStep = 24
     const val FexpIndicatorExtraDelay = 60
     const val FexpPickDwell = 260L
@@ -69,16 +70,14 @@ object Motion {
     // 底部提示等旧行淡出完再移位，避免上移时与旧行重叠。
     val footerPlacement: TweenSpec<IntOffset> = tween(Slow, delayMillis = Fast, easing = EaseEmphasized)
 
-    fun isReducedMotion(context: Context): Boolean = runCatching {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }.getOrDefault(false)
-
-    fun effectiveDelay(context: Context, delayMs: Long): Long =
-        if (isReducedMotion(context)) 0L else delayMs
+    /** 拖到接近终点时缩短收尾，短距离仍保留可见的减速段。 */
+    fun settleDuration(remaining: Float): Int =
+        if (remaining <= 0f) 0 else (Slow * sqrt(remaining.coerceAtMost(1f))).roundToInt().coerceAtLeast(Fast)
 }
 
 @Composable
-fun rememberIsReducedMotion(): Boolean {
-    val context = LocalContext.current
-    return remember(context) { Motion.isReducedMotion(context) }
-}
+internal fun motionDurationScale(): Float =
+    rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+
+@Composable
+fun rememberIsReducedMotion(): Boolean = motionDurationScale() == 0f

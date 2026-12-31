@@ -1,6 +1,5 @@
 package com.newapi.ops.ui.components
 
-import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -16,11 +15,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
 import com.newapi.ops.ui.theme.EaseEmphasized
@@ -28,6 +27,7 @@ import com.newapi.ops.ui.theme.EaseExit
 import com.newapi.ops.ui.theme.EaseStandard
 import com.newapi.ops.ui.theme.Motion
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -36,17 +36,49 @@ import kotlinx.coroutines.launch
 @Stable
 internal class FexpChoreography(initialExpanded: Boolean) {
     var targetExpanded by mutableStateOf(initialExpanded)
-    val clockMs = Animatable(SettledClockMs)
-    var totalDurationMs: Float = 1f
-    var selectedIdxSnapshot: Int = 0
-
-    var startClip: Float = if (initialExpanded) 1f else 0f
-    var startRestAlpha: Float = if (initialExpanded) 0f else 1f
-    var startRestTxFrac: Float = if (initialExpanded) 1f else 0f
-    var startIndAlpha: Float = if (initialExpanded) 1f else 0f
+        private set
+    private val clockMs = Animatable(SettledClockMs)
+    private var totalDurationMs: Float = 1f
+    private var indicatorDelay = 0f
+    private var staggerStep = 0f
+    private var startClip = if (initialExpanded) 1f else 0f
+    private var startRestAlpha = 1f - startClip
+    private var startRestTxFrac = startClip
+    private var startIndAlpha = startClip
+    private var startAlphas: FloatArray? = null
+    private var startOffsets: FloatArray? = null
 
     val isSettled: Boolean
         get() = clockMs.value >= totalDurationMs
+
+    suspend fun animateTo(expanded: Boolean, optionCount: Int, selectedIndex: Int) {
+        if (expanded == targetExpanded) return
+        // 反向前先按旧时钟采样，避免未完全出现的选项突然变亮或跳回起点。
+        val interrupted = !isSettled
+        val alphas = if (interrupted) FloatArray(optionCount, ::optionAlpha) else null
+        val offsets = if (interrupted) FloatArray(optionCount, ::optionTxFrac) else null
+        startClip = clipProgress()
+        startRestAlpha = restAlpha()
+        startRestTxFrac = restTxFrac()
+        startIndAlpha = indicatorAlpha()
+        startAlphas = alphas
+        startOffsets = offsets
+        val last = (optionCount - 1).coerceAtLeast(0)
+        staggerStep = minOf(Motion.FexpStaggerStep.toFloat(), Motion.Fast.toFloat() / last.coerceAtLeast(1))
+        indicatorDelay = optionDelay(selectedIndex.coerceIn(0, last)) + Motion.FexpIndicatorExtraDelay
+        targetExpanded = expanded
+        totalDurationMs = if (expanded) {
+            maxOf(optionDelay(last) + Motion.Slow, indicatorDelay + Motion.Medium)
+        } else {
+            (Motion.Fast + Motion.Medium).toFloat()
+        }
+        clockMs.snapTo(0f)
+        clockMs.animateTo(totalDurationMs, tween(totalDurationMs.roundToInt(), easing = LinearEasing))
+        startAlphas = null
+        startOffsets = null
+    }
+
+    private fun optionDelay(index: Int): Float = Motion.Fast + (index * staggerStep).coerceAtMost(Motion.Fast.toFloat())
 
     fun clipProgress(): Float {
         val t = clockMs.value
@@ -87,30 +119,32 @@ internal class FexpChoreography(initialExpanded: Boolean) {
     fun optionAlpha(index: Int): Float {
         val t = clockMs.value
         if (t >= totalDurationMs) return if (targetExpanded) 1f else 0f
+        val start = startAlphas?.getOrNull(index) ?: if (targetExpanded) 0f else 1f
         return if (targetExpanded) {
-            val delay = Motion.Fast + index * Motion.FexpStaggerStep
-            EaseStandard.transform(((t - delay) / Motion.Medium.toFloat()).coerceIn(0f, 1f))
+            val delay = if (start > 0f) 0f else optionDelay(index)
+            lerp(start, 1f, EaseStandard.transform(((t - delay) / Motion.Medium).coerceIn(0f, 1f)))
         } else {
-            1f - EaseStandard.transform((t / Motion.Fast.toFloat()).coerceIn(0f, 1f))
+            lerp(start, 0f, EaseStandard.transform((t / Motion.Fast).coerceIn(0f, 1f)))
         }
     }
 
     fun optionTxFrac(index: Int): Float {
         val t = clockMs.value
         if (t >= totalDurationMs) return if (targetExpanded) 0f else 1f
+        val start = startOffsets?.getOrNull(index) ?: if (targetExpanded) 1f else 0f
         return if (targetExpanded) {
-            val delay = Motion.Fast + index * Motion.FexpStaggerStep
-            1f - EaseEmphasized.transform(((t - delay) / Motion.Slow.toFloat()).coerceIn(0f, 1f))
+            val delay = if (start < 1f) 0f else optionDelay(index)
+            lerp(start, 0f, EaseEmphasized.transform(((t - delay) / Motion.Slow).coerceIn(0f, 1f)))
         } else {
-            EaseExit.transform((t / Motion.Medium.toFloat()).coerceIn(0f, 1f))
+            lerp(start, 1f, EaseExit.transform((t / Motion.Medium).coerceIn(0f, 1f)))
         }
     }
 
     /**
-     * Whether the option at stagger [slot] has faded in far enough to take a tap ([OptionTapMinAlpha]). Closing, the
+     * Whether the option at stagger [slot] has faded in far enough to take a tap ([Motion.TapMinAlpha]). Closing, the
      * options take no taps at all (the strip checks [targetExpanded]), so this only gates the way in.
      */
-    fun optionTappable(slot: Int): Boolean = optionAlpha(slot) >= OptionTapMinAlpha
+    fun optionTappable(slot: Int): Boolean = optionAlpha(slot) >= Motion.TapMinAlpha
 
     /** Something of the options layer is still drawn: open, or closing and not yet faded out. */
     fun optionsDrawn(): Boolean = targetExpanded || optionAlpha(0) > 0.002f
@@ -119,7 +153,7 @@ internal class FexpChoreography(initialExpanded: Boolean) {
         val t = clockMs.value
         if (t >= totalDurationMs) return if (targetExpanded) 1f else 0f
         return if (targetExpanded) {
-            val delay = Motion.Fast + selectedIdxSnapshot.coerceAtLeast(0) * Motion.FexpStaggerStep + Motion.FexpIndicatorExtraDelay
+            val delay = if (startIndAlpha > 0f) 0f else indicatorDelay
             val p = EaseStandard.transform(((t - delay) / Motion.Medium.toFloat()).coerceIn(0f, 1f))
             lerp(startIndAlpha, 1f, p)
         } else {
@@ -130,12 +164,6 @@ internal class FexpChoreography(initialExpanded: Boolean) {
 
     companion object {
         private const val SettledClockMs = 10_000f
-
-        /**
-         * An option opening in takes taps as soon as it is recognisably there (what the user can see, they can tap);
-         * below that it is still the empty strip (or the first-level pills that just left that spot) they see.
-         */
-        private const val OptionTapMinAlpha = 0.2f
     }
 }
 
@@ -156,8 +184,7 @@ internal fun isRevealed(x: Float, width: Float, clip: Float, extraPx: Float): Bo
  * (before the buttons inside see it), so nothing there is pressed or clicked. Moves are never consumed, so the strip
  * still scrolls and the page / drawer / top bar gestures still see a swipe that starts here.
  *
- * Used on the layers of an [ExpandableFilterStrip] that are on their way out or not yet in: they may be on screen but
- * must not be picked by a tap meant for what is replacing them.
+ * Used for filter layers and first-load content while the previous layer is still visible.
  */
 @Composable
 internal fun Modifier.tapsOnlyWhen(tappable: (position: Offset, size: IntSize) -> Boolean): Modifier {
@@ -189,7 +216,6 @@ internal fun Modifier.tapsOnlyWhen(tappable: (position: Offset, size: IntSize) -
 @Stable
 class ExpandableStripState internal constructor(
     private val scope: CoroutineScope,
-    private val context: Context,
 ) {
     var expanded by mutableStateOf(false)
         private set
@@ -223,7 +249,7 @@ class ExpandableStripState internal constructor(
     private fun after(waitMs: Long, action: () -> Unit) {
         pending?.cancel()
         pending = scope.launch {
-            val wait = Motion.effectiveDelay(context, waitMs)
+            val wait = (waitMs * (coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f)).roundToLong()
             if (wait > 0L) delay(wait)
             action()
         }
@@ -233,8 +259,7 @@ class ExpandableStripState internal constructor(
 @Composable
 fun rememberExpandableStripState(): ExpandableStripState {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    return remember(scope, context) { ExpandableStripState(scope, context) }
+    return remember(scope) { ExpandableStripState(scope) }
 }
 
 @Composable
@@ -245,27 +270,7 @@ internal fun rememberStripMotion(
 ): FexpChoreography {
     val choreography = remember { FexpChoreography(expanded) }
     LaunchedEffect(expanded) {
-        if (expanded != choreography.targetExpanded) {
-            choreography.startClip = choreography.clipProgress()
-            choreography.startRestAlpha = choreography.restAlpha()
-            choreography.startRestTxFrac = choreography.restTxFrac()
-            choreography.startIndAlpha = choreography.indicatorAlpha()
-            choreography.selectedIdxSnapshot = selectedOptionIndex.coerceAtLeast(0)
-            choreography.targetExpanded = expanded
-            val totalMs = if (expanded) {
-                val maxOptEnd = Motion.Fast + (optionCount - 1).coerceAtLeast(0) * Motion.FexpStaggerStep + Motion.Slow
-                val indEnd = Motion.Fast + choreography.selectedIdxSnapshot * Motion.FexpStaggerStep + Motion.FexpIndicatorExtraDelay + Motion.Medium
-                maxOf(maxOptEnd, indEnd).toFloat()
-            } else {
-                (Motion.Fast + Motion.Medium).toFloat()
-            }
-            choreography.totalDurationMs = totalMs
-            choreography.clockMs.snapTo(0f)
-            choreography.clockMs.animateTo(
-                targetValue = totalMs,
-                animationSpec = tween(durationMillis = totalMs.roundToInt(), easing = LinearEasing),
-            )
-        }
+        choreography.animateTo(expanded, optionCount, selectedOptionIndex)
     }
     return choreography
 }

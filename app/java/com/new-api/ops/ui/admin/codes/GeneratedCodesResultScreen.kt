@@ -1,6 +1,5 @@
 package com.newapi.ops.ui.admin.codes
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,8 +72,6 @@ fun GeneratedCodesResultScreen(
     LaunchedEffect(active) {
         if (active == null) onDone()
     }
-
-    BackHandler { onDone() }
 
     SubPageScaffold(
         title = "生成结果",

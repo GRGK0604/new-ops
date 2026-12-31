@@ -1,5 +1,7 @@
 package com.newapi.ops.ui.nav
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -10,14 +12,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import androidx.navigationevent.NavigationEvent
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.Motion
 import kotlin.math.roundToInt
+
+internal fun pageParallaxOffset(width: Int): Int = -(width * 0.24f).roundToInt()
+
+internal fun predictiveBackOffset(distance: Int, swipeEdge: Int): Int =
+    if (swipeEdge == NavigationEvent.EDGE_RIGHT) -distance else distance
+
+// NavHost 用系统手势进度直接定位动画，额外的时间缓动会让页面提前滑到终点。
+private val predictiveSlide = tween<IntOffset>(Motion.Slow, easing = LinearEasing)
+
+internal fun predictivePageEnter(edge: Int) =
+    slideInHorizontally(predictiveSlide) { predictiveBackOffset(pageParallaxOffset(it), edge) }
+
+internal fun predictivePageExit(edge: Int) =
+    slideOutHorizontally(predictiveSlide) { predictiveBackOffset(it, edge) }
 
 /**
  * Full-width parallax push/pop (`100% -> 0` entering, `0 -> -24%` underlying, `300ms EaseEmphasized`,
@@ -35,10 +53,10 @@ internal fun NavGraphBuilder.subScreen(
             slideInHorizontally(Motion.moveTween(Motion.Slow)) { it }
         },
         exitTransition = {
-            slideOutHorizontally(Motion.moveTween(Motion.Slow)) { -(it * 0.24f).roundToInt() }
+            slideOutHorizontally(Motion.moveTween(Motion.Slow), ::pageParallaxOffset)
         },
         popEnterTransition = {
-            slideInHorizontally(Motion.moveTween(Motion.Slow)) { -(it * 0.24f).roundToInt() }
+            slideInHorizontally(Motion.moveTween(Motion.Slow), ::pageParallaxOffset)
         },
         popExitTransition = {
             slideOutHorizontally(Motion.moveTween(Motion.Slow)) { it }

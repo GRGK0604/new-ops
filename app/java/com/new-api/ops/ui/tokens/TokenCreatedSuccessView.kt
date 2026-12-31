@@ -1,6 +1,5 @@
 package com.newapi.ops.ui.tokens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,7 +53,6 @@ internal fun TokenCreatedSuccessView(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    BackHandler { onDone() }
 
     SubPageScaffold(
         title = "创建成功",

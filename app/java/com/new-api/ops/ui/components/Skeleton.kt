@@ -31,25 +31,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.EaseStandard
-import com.newapi.ops.ui.theme.rememberIsReducedMotion
+import com.newapi.ops.ui.theme.motionDurationScale
+import kotlin.math.roundToLong
 
 // 占位骨架：每种占位的尺寸都按对应真实组件的行高、内边距和文字行宽来画，
 // 文字条的高度约等于该字号的字面高度，并在行高内垂直居中。
 
 /**
- * 扫光进度（0→1，1.6s 一轮），各骨架条在 draw 阶段读取，不触发重组。
+ * 扫光进度（0→1，默认 1.6s 一轮，跟随系统动画倍率），各骨架条在 draw 阶段读取，不触发重组。
  * 由帧时间取模得到，所有骨架实例同相位：加载骨架换成离场覆盖层时高光不会跳回起点。
  * 系统关闭动画时保持静止。
  */
 @Composable
 fun rememberShimmerPhase(): State<Float> {
-    val reducedMotion = rememberIsReducedMotion()
+    val period = (ShimmerPeriodMs * motionDurationScale()).roundToLong()
     val phase = remember { mutableFloatStateOf(0f) }
-    if (!reducedMotion) {
-        LaunchedEffect(Unit) {
+    if (period > 0L) {
+        LaunchedEffect(period) {
             while (true) {
                 withFrameMillis { now ->
-                    phase.floatValue = EaseStandard.transform((now % ShimmerPeriodMs) / ShimmerPeriodMs.toFloat())
+                    phase.floatValue = EaseStandard.transform((now % period) / period.toFloat())
                 }
             }
         }
@@ -141,6 +142,7 @@ fun SkeletonList(
     trailing: SkeletonTrailing = SkeletonTrailing.ValueAndCaption,
     exit: ListEnterAnimation? = null,
 ) {
+    if (exit != null && !exit.skeletonVisible(count - 1)) return
     val phase = rememberShimmerPhase()
     Column(
         modifier = modifier
@@ -244,6 +246,7 @@ fun SkeletonDetail(
     rows: Int = 7,
     exit: ListEnterAnimation? = null,
 ) {
+    if (exit != null && !exit.skeletonVisible(2)) return
     val phase = rememberShimmerPhase()
     Column(
         modifier = modifier

@@ -351,12 +351,20 @@ internal class AppSheetController(
         val from = (current as? SheetPhase.Settled)?.anchor
         if (from == target) return
         val fromOffset = if (a != null) offset(a) else 0f
+        val duration = if (from == null && a != null && a.hidden > 0f) {
+            val destination = a.positionOf(target)
+            val start = (current as? SheetPhase.Dragging)?.start
+            val travel = if (start != null && start != target) abs(a.positionOf(start) - destination) else a.hidden
+            Motion.settleDuration(abs(destination - fromOffset) / travel.coerceAtLeast(1f))
+        } else {
+            Motion.Slow
+        }
         animation?.cancel()
         if (target != SheetAnchor.Hidden) afterHidden.clear()
         progress = 0f
         phase = SheetPhase.Moving(from = from, fromOffset = fromOffset, target = target)
         animation = scope.launch {
-            animate(0f, 1f, animationSpec = Motion.moveTween()) { value, _ -> progress = value }
+            animate(0f, 1f, animationSpec = Motion.moveTween(duration)) { value, _ -> progress = value }
             phase = SheetPhase.Settled(target)
             if (target == SheetAnchor.Hidden) finishHidden()
         }

@@ -91,7 +91,7 @@ fun ChannelFormScreen(
         }
     }
 
-    BackHandler { attemptBack() }
+    BackHandler(enabled = uiState.isSaving || uiState.hasUnsavedChanges) { attemptBack() }
 
     LaunchedEffect(uiState.savedMessage) {
         val msg = uiState.savedMessage ?: return@LaunchedEffect
@@ -196,7 +196,7 @@ private fun ChannelFormContent(
         }
     }
     // 编辑时首屏数据到达：表单骨架整体淡出，表单整体淡入上移。
-    if (!uiState.isLoading && !enter.isSettled) {
+    if (!uiState.isLoading && enter.skeletonVisible(0)) {
         SkeletonForm(modifier = Modifier.padding(innerPadding).skeletonOut(enter, 0), fields = 7)
     }
 }

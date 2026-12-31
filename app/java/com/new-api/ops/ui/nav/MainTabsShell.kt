@@ -34,7 +34,6 @@ import com.newapi.ops.SiteSession
 import com.newapi.ops.data.model.Site
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.Motion
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @Composable
@@ -203,14 +202,14 @@ private fun MainTabGraph(navController: NavHostController, topLevelRoutes: Set<S
         },
         exitTransition = {
             if (targetState.destination.route !in topLevelRoutes) {
-                slideOutHorizontally(Motion.moveTween(Motion.Slow)) { -(it * 0.24f).roundToInt() }
+                slideOutHorizontally(Motion.moveTween(Motion.Slow), ::pageParallaxOffset)
             } else {
                 fadeOut(Motion.fadeOutFast())
             }
         },
         popEnterTransition = {
             if (initialState.destination.route !in topLevelRoutes) {
-                slideInHorizontally(Motion.moveTween(Motion.Slow)) { -(it * 0.24f).roundToInt() }
+                slideInHorizontally(Motion.moveTween(Motion.Slow), ::pageParallaxOffset)
             } else {
                 fadeIn(Motion.fadeInAfterExit()) +
                     slideInVertically(Motion.moveTween(Motion.Slow)) { tabEnterOffsetPx }
@@ -219,16 +218,8 @@ private fun MainTabGraph(navController: NavHostController, topLevelRoutes: Set<S
         popExitTransition = {
             fadeOut(Motion.fadeOutFast())
         },
-        // Keep predictive pop aligned with the horizontal pop transition. Navigation 2.10
-        // otherwise defaults to scaleOut(0.7f).
-        predictivePopEnterTransition = {
-            slideInHorizontally(Motion.moveTween(Motion.Slow)) { width ->
-                -(width * 0.24f).roundToInt()
-            }
-        },
-        predictivePopExitTransition = {
-            slideOutHorizontally(Motion.moveTween(Motion.Slow)) { width -> width }
-        },
+        predictivePopEnterTransition = { predictivePageEnter(it) },
+        predictivePopExitTransition = { predictivePageExit(it) },
     ) {
         with(routes) {
             home()

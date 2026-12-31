@@ -163,17 +163,18 @@ private class SearchMorphProgress(initial: Float) {
     suspend fun animateTo(target: Float, durationMillis: Int) {
         val start = value
         if (start == target) return
-        val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
-        val totalNanos = (durationMillis * 1_000_000L * scale).toLong()
-        if (totalNanos <= 0L) {
-            value = target
-            return
-        }
+        val durationScale = coroutineContext[MotionDurationScale]
+        val totalNanos = durationMillis * 1_000_000L
         var elapsed = 0L
         var last = Long.MIN_VALUE
         while (elapsed < totalNanos) {
             withFrameNanos { now ->
-                if (last != Long.MIN_VALUE) elapsed += (now - last).coerceIn(0L, MaxMorphFrameStepNanos)
+                val scale = durationScale?.scaleFactor ?: 1f
+                if (scale <= 0f) {
+                    elapsed = totalNanos
+                } else if (last != Long.MIN_VALUE) {
+                    elapsed += ((now - last).coerceIn(0L, MaxMorphFrameStepNanos) / scale).toLong()
+                }
                 last = now
                 val f = (elapsed.toFloat() / totalNanos).coerceAtMost(1f)
                 value = lerp(start, target, EaseEmphasized.transform(f))
@@ -485,7 +486,7 @@ private fun rememberSearchMorph(isSearching: Boolean): SearchMorphProgress {
     val reducedMotion = rememberIsReducedMotion()
     val morph = remember { SearchMorphProgress(if (isSearching) 1f else 0f) }
     // Window width, solid fill and icon all follow this one progress (open t3 / close 260ms, EaseEmphasized).
-    LaunchedEffect(isSearching) {
+    LaunchedEffect(isSearching, reducedMotion) {
         val target = if (isSearching) 1f else 0f
         if (reducedMotion) {
             morph.snapTo(target)

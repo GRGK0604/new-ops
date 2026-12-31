@@ -2,7 +2,8 @@ package com.newapi.ops.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -40,13 +41,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -60,7 +61,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.Motion
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private val DialogTitleStyle = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp)
@@ -195,7 +196,7 @@ fun RefreshableContent(
             else -> {
                 CompositionLocalProvider(LocalListEnter provides enter) { content() }
                 // 首屏数据到达：骨架留在上层，与同序号的真实行 / 区块逐个交叉过渡，播完移除。
-                if (!enter.isSettled) {
+                if (enter.skeletonVisible()) {
                     Box(Modifier.padding(top = topContentPadding)) { skeleton(enter) }
                 }
             }
@@ -242,7 +243,6 @@ fun ConfirmDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val visible = remember { MutableTransitionState(false).apply { targetState = true } }
     var closing by remember { mutableStateOf(false) }
@@ -251,8 +251,7 @@ fun ConfirmDialog(
         closing = true
         visible.targetState = false
         scope.launch {
-            val waitMs = Motion.effectiveDelay(context, Motion.Fast.toLong())
-            if (waitMs > 0L) delay(waitMs)
+            snapshotFlow { visible.isIdle && !visible.currentState }.first { it }
             action()
         }
     }
@@ -262,11 +261,11 @@ fun ConfirmDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         TransparentDialogWindow()
-        val scrimAlpha by animateFloatAsState(
-            targetValue = if (visible.targetState) 1f else 0f,
-            animationSpec = if (visible.targetState) Motion.standardTween(Motion.Medium) else Motion.fadeOutFast(),
+        val transition = rememberTransition(visible, label = "confirm_dialog")
+        val scrimAlpha by transition.animateFloat(
+            transitionSpec = { if (targetState) Motion.standardTween(Motion.Medium) else Motion.fadeOutFast() },
             label = "dialog_scrim",
-        )
+        ) { if (it) 1f else 0f }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -276,8 +275,8 @@ fun ConfirmDialog(
                 .padding(32.dp),
             contentAlignment = Alignment.Center,
         ) {
-            AnimatedVisibility(
-                visibleState = visible,
+            transition.AnimatedVisibility(
+                visible = { it },
                 enter = scaleIn(Motion.enterTween(Motion.Medium), initialScale = 0.94f) +
                     fadeIn(Motion.standardTween(Motion.Medium)),
                 exit = scaleOut(Motion.exitTween(Motion.Fast), targetScale = 0.94f) + fadeOut(Motion.fadeOutFast()),

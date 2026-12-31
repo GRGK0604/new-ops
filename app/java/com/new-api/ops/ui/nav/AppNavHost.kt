@@ -1,12 +1,9 @@
 package com.newapi.ops.ui.nav
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -30,17 +27,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
 import com.newapi.ops.data.SiteStore
@@ -52,7 +49,6 @@ import com.newapi.ops.ui.settings.AboutScreen
 import com.newapi.ops.ui.settings.AppSettingsScreen
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.Motion
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 enum class TopLevelTab(
@@ -69,11 +65,9 @@ enum class TopLevelTab(
     Settings("settings", "应用设置", Icons.Outlined.Settings),
 }
 
-private enum class LoginOverlay {
-    None,
-    Settings,
-    About,
-}
+private const val LoginRoute = "login"
+private const val LoginSettingsRoute = "login/settings"
+private const val LoginAboutRoute = "login/about"
 
 /** 一个外壳：本次登录的 [SiteSession] 和只属于它的 ViewModelStore。 */
 class Shell(
@@ -139,7 +133,6 @@ fun AppShell(container: AppContainer) {
         { msg -> appScope.launch { snackbarHostState.showMessage(msg) } }
     }
     val addingSite = rememberSaveable { mutableStateOf(false) }
-    val loginOverlay = rememberSaveable { mutableStateOf(LoginOverlay.None) }
     val loginNonce = rememberSaveable { mutableIntStateOf(0) }
     val shellHolder: ShellStoreHolder = viewModel()
 
@@ -150,9 +143,6 @@ fun AppShell(container: AppContainer) {
     val showLogin = loggedOut || addingSite.value
     LaunchedEffect(loggedOut) {
         if (loggedOut) shellHolder.deactivate()
-    }
-    LaunchedEffect(showLogin) {
-        if (!showLogin) loginOverlay.value = LoginOverlay.None
     }
 
     val handleRemoveSite = rememberSiteRemoval(container, site, showLogin, snackbarHostState, showAppMessage)
@@ -171,7 +161,6 @@ fun AppShell(container: AppContainer) {
                 sites,
                 addingSite,
                 loginNonce,
-                loginOverlay,
                 showLogin,
                 snackbarHostState,
                 handleRemoveSite,
@@ -268,143 +257,81 @@ private fun rememberSiteRemoval(
 }
 
 @Composable
-private fun LoginOverlayContent(
-    overlay: LoginOverlay,
-    container: AppContainer,
-    site: Site?,
-    sites: List<Site>,
-    addingSite: MutableState<Boolean>,
-    loginNonce: MutableIntState,
-    loginOverlay: MutableState<LoginOverlay>,
-    showLogin: Boolean,
-    canGoBack: Boolean,
-    snackbarHostState: SnackbarHostState,
-    handleRemoveSite: (Site) -> Unit,
-    showAppMessage: (String) -> Unit,
-) {
-    when (overlay) {
-        LoginOverlay.None -> LoginScreen(
-            container = container,
-            initialUrl = if (!addingSite.value) site?.baseUrl else null,
-            reloginSiteId = if (!addingSite.value) site?.id else null,
-            loginNonce = loginNonce.intValue,
-            canNavigateBack = canGoBack,
-            savedSites = sites,
-            onBack = { addingSite.value = false },
-            onSelectExistingSite = { siteId ->
-                container.siteStore.selectSite(siteId)
-                addingSite.value = false
-            },
-            onLoginSuccess = {
-                addingSite.value = false
-                loginNonce.intValue++
-            },
-            snackbarHostState = snackbarHostState,
-            showSnackbarHost = showLogin && loginOverlay.value == LoginOverlay.None,
-            onOpenSettings = if (!addingSite.value) {
-                { loginOverlay.value = LoginOverlay.Settings }
-            } else {
-                null
-            },
-        )
-        LoginOverlay.Settings -> AppSettingsScreen(
-            container = container,
-            activeSessionSiteId = null,
-            snackbarHostState = snackbarHostState,
-            navigationIcon = { BackIconButton { loginOverlay.value = LoginOverlay.None } },
-            onSelectSite = { target ->
-                container.siteStore.selectSite(target.id)
-                addingSite.value = false
-                loginOverlay.value = LoginOverlay.None
-            },
-            onRemoveSite = handleRemoveSite,
-            onAddSite = {
-                addingSite.value = true
-                loginNonce.intValue++
-                loginOverlay.value = LoginOverlay.None
-            },
-            onOpenAbout = { loginOverlay.value = LoginOverlay.About },
-            onShowMessage = showAppMessage,
-            showSnackbarHost = showLogin && loginOverlay.value == LoginOverlay.Settings,
-        )
-        LoginOverlay.About -> AboutScreen(
-            currentSite = null,
-            siteStatus = null,
-            snackbarHostState = snackbarHostState,
-            onBack = { loginOverlay.value = LoginOverlay.Settings },
-            showSnackbarHost = showLogin && loginOverlay.value == LoginOverlay.About,
-        )
-    }
-}
-
-@Composable
 private fun LoginFlow(
     container: AppContainer,
     site: Site?,
     sites: List<Site>,
     addingSite: MutableState<Boolean>,
     loginNonce: MutableIntState,
-    loginOverlay: MutableState<LoginOverlay>,
     showLogin: Boolean,
     snackbarHostState: SnackbarHostState,
     handleRemoveSite: (Site) -> Unit,
     showAppMessage: (String) -> Unit,
 ) {
-    val canGoBack = addingSite.value && site?.isLoggedIn == true
-    val colors = AppTheme.colors
-    val shadowAlpha = if (colors.isDark) 0.50f else 0.16f
-    BackHandler(enabled = loginOverlay.value != LoginOverlay.None) {
-        loginOverlay.value = when (loginOverlay.value) {
-            LoginOverlay.About -> LoginOverlay.Settings
-            LoginOverlay.Settings, LoginOverlay.None -> LoginOverlay.None
+    val nav = rememberNavController()
+    val current by nav.currentBackStackEntryAsState()
+    NavHost(
+        navController = nav,
+        startDestination = LoginRoute,
+        modifier = Modifier.fillMaxSize().background(AppTheme.colors.bg),
+        exitTransition = { slideOutHorizontally(Motion.moveTween(), ::pageParallaxOffset) },
+        popEnterTransition = { slideInHorizontally(Motion.moveTween(), ::pageParallaxOffset) },
+        predictivePopEnterTransition = { predictivePageEnter(it) },
+        predictivePopExitTransition = { predictivePageExit(it) },
+    ) {
+        composable(LoginRoute) { entry ->
+            val openSettings = { nav.navigate(LoginSettingsRoute) { launchSingleTop = true } }
+            LoginScreen(
+                container = container,
+                initialUrl = if (!addingSite.value) site?.baseUrl else null,
+                reloginSiteId = if (!addingSite.value) site?.id else null,
+                loginNonce = loginNonce.intValue,
+                canNavigateBack = addingSite.value && site?.isLoggedIn == true,
+                savedSites = sites,
+                onBack = { addingSite.value = false },
+                onSelectExistingSite = { id ->
+                    container.siteStore.selectSite(id)
+                    addingSite.value = false
+                },
+                onLoginSuccess = {
+                    addingSite.value = false
+                    loginNonce.intValue++
+                },
+                snackbarHostState = snackbarHostState,
+                showSnackbarHost = showLogin && current?.id == entry.id,
+                onOpenSettings = if (addingSite.value) null else openSettings,
+            )
         }
-    }
-    AnimatedContent(
-        targetState = loginOverlay.value,
-        transitionSpec = {
-            val pushing = targetState.ordinal > initialState.ordinal
-            val enter = if (pushing) {
-                slideInHorizontally(Motion.moveTween(Motion.Slow)) { it }
-            } else {
-                slideInHorizontally(Motion.moveTween(Motion.Slow)) { -(it * 0.24f).roundToInt() }
-            }
-            val exit = if (pushing) {
-                slideOutHorizontally(Motion.moveTween(Motion.Slow)) { -(it * 0.24f).roundToInt() }
-            } else {
-                slideOutHorizontally(Motion.moveTween(Motion.Slow)) { it }
-            }
-            ContentTransform(enter, exit, targetContentZIndex = targetState.ordinal.toFloat())
-        },
-        label = "login_overlay",
-    ) { overlay ->
-        val pageModifier = if (overlay == LoginOverlay.None) {
-            Modifier.fillMaxSize().background(colors.bg)
-        } else {
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    shadowElevation = 14.dp.toPx()
-                    shape = RectangleShape
-                    clip = false
-                    ambientShadowColor = Color.Black.copy(alpha = shadowAlpha)
-                    spotShadowColor = Color.Black.copy(alpha = shadowAlpha)
-                }
-                .background(colors.bg)
+        subScreen(LoginSettingsRoute) { entry ->
+            val back: () -> Unit = { if (nav.currentBackStackEntry == entry) nav.popBackStack() }
+            AppSettingsScreen(
+                container = container,
+                activeSessionSiteId = null,
+                snackbarHostState = snackbarHostState,
+                navigationIcon = { BackIconButton(back) },
+                onSelectSite = { target ->
+                    container.siteStore.selectSite(target.id)
+                    addingSite.value = false
+                    back()
+                },
+                onRemoveSite = handleRemoveSite,
+                onAddSite = {
+                    addingSite.value = true
+                    loginNonce.intValue++
+                    back()
+                },
+                onOpenAbout = { nav.navigate(LoginAboutRoute) { launchSingleTop = true } },
+                onShowMessage = showAppMessage,
+                showSnackbarHost = showLogin && current?.id == entry.id,
+            )
         }
-        Box(modifier = pageModifier) {
-            LoginOverlayContent(
-                overlay,
-                container,
-                site,
-                sites,
-                addingSite,
-                loginNonce,
-                loginOverlay,
-                showLogin,
-                canGoBack,
-                snackbarHostState,
-                handleRemoveSite,
-                showAppMessage,
+        subScreen(LoginAboutRoute) { entry ->
+            AboutScreen(
+                currentSite = null,
+                siteStatus = null,
+                snackbarHostState = snackbarHostState,
+                onBack = { if (nav.currentBackStackEntry == entry) nav.popBackStack() },
+                showSnackbarHost = showLogin && current?.id == entry.id,
             )
         }
     }

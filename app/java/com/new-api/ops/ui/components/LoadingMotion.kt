@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,11 @@ class ListEnterAnimation(initiallySettled: Boolean) {
     fun skeletonAlpha(index: Int): Float =
         if (isSettled) 0f else 1f - EaseStandard.transform((elapsed(index, 0f) / Motion.Fast).coerceIn(0f, 1f))
 
+    /** 最后一块占位淡完即可卸载扫光，真实内容和图表继续走自己的入场进度。 */
+    @Composable
+    fun skeletonVisible(lastIndex: Int = MaxStagger): Boolean =
+        remember(this, lastIndex) { derivedStateOf { skeletonAlpha(lastIndex) > 0f } }.value
+
     /** 真实部件 i 的不透明度：占位淡出后用 t2 淡入。 */
     fun contentAlpha(index: Int): Float =
         if (isSettled) 1f else EaseStandard.transform((elapsed(index, Motion.Fast.toFloat()) / Motion.Medium).coerceIn(0f, 1f))
@@ -83,7 +89,8 @@ class ListEnterAnimation(initiallySettled: Boolean) {
 /** 由 [RefreshableContent] 提供；列表行用 [staggerIn] 接入。 */
 val LocalListEnter = staticCompositionLocalOf<ListEnterAnimation?> { null }
 
-/** 真实部件入场：淡入 + 8dp 上移。播完后不再附加图层。 */
+/** 真实部件入场：淡入 + 8dp 上移。仍被占位遮住时不接轻点，滑动不受限。 */
+@Composable
 fun Modifier.staggerIn(anim: ListEnterAnimation?, index: Int): Modifier =
     if (anim == null || anim.isSettled) {
         this
@@ -91,7 +98,7 @@ fun Modifier.staggerIn(anim: ListEnterAnimation?, index: Int): Modifier =
         graphicsLayer {
             alpha = anim.contentAlpha(index)
             translationY = (1f - anim.progress(index)) * 8.dp.toPx()
-        }
+        }.tapsOnlyWhen { _, _ -> anim.contentAlpha(index) >= Motion.TapMinAlpha }
     }
 
 /** 占位部件离场：与同序号的真实部件交叉过渡。 */
@@ -106,9 +113,9 @@ fun Modifier.skeletonOut(anim: ListEnterAnimation?, index: Int): Modifier =
 fun rememberListEnterAnimation(isLoading: Boolean, hasContent: Boolean): ListEnterAnimation {
     val reducedMotion = rememberIsReducedMotion()
     val anim = remember { ListEnterAnimation(initiallySettled = reducedMotion || !isLoading) }
-    LaunchedEffect(isLoading, hasContent) {
+    LaunchedEffect(isLoading, hasContent, reducedMotion) {
         if (anim.isSettled || isLoading) return@LaunchedEffect
-        if (hasContent) anim.play() else anim.settle()
+        if (hasContent && !reducedMotion) anim.play() else anim.settle()
     }
     return anim
 }
@@ -127,7 +134,7 @@ fun SkeletonSwap(
 ) {
     Box(modifier) {
         if (loaded) content()
-        if (!loaded || !enter.isSettled) skeleton()
+        if (!loaded || enter.skeletonVisible()) skeleton()
     }
 }
 
