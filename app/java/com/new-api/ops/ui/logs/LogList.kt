@@ -24,6 +24,7 @@ import com.newapi.ops.data.model.SiteStatus
 import com.newapi.ops.ui.components.EmptyState
 import com.newapi.ops.ui.components.ListEnterAnimation
 import com.newapi.ops.ui.components.LocalListEnter
+import com.newapi.ops.ui.components.PagingCacheWindow
 import com.newapi.ops.ui.components.RefreshableContent
 import com.newapi.ops.ui.components.SectionHeader
 import com.newapi.ops.ui.components.SkeletonList
@@ -217,6 +218,7 @@ internal fun LogList(
         val listEnter = LocalListEnter.current
         LazyColumn(
             state = listState,
+            cacheWindow = PagingCacheWindow,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = topContentPadding, bottom = 28.dp + navBarBottom),
         ) {

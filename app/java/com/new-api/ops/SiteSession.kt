@@ -68,7 +68,7 @@ class SiteApis(
     val groupApi = GroupApi(apiClient, optionApi, container.json)
     val tokenApi = TokenApi(apiClient)
     val logApi = LogApi(apiClient, dashboardApi)
-    val selfApi = SelfApi(apiClient, authApi, container.siteStore, siteId)
+    val selfApi = SelfApi(apiClient, authApi)
     val userApi = UserApi(apiClient)
     val redemptionApi = RedemptionApi(apiClient)
 }

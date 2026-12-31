@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.newapi.ops.AppContainer
 import com.newapi.ops.TokenHighlightRequest
 import com.newapi.ops.ui.components.LocalListEnter
+import com.newapi.ops.ui.components.PagingCacheWindow
 import com.newapi.ops.ui.components.RollingNumber
 import com.newapi.ops.ui.components.animateListItem
 import com.newapi.ops.ui.components.pagingFooter
@@ -47,6 +48,7 @@ internal fun TokenList(
     val listEnter = LocalListEnter.current
     LazyColumn(
         state = listState,
+        cacheWindow = PagingCacheWindow,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topContentPadding + 4.dp, bottom = 88.dp + navBarBottom),
     ) {

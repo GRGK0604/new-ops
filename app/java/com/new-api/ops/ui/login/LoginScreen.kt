@@ -318,10 +318,10 @@ private fun LoginSiteHeader(state: LoginUiState, onEditUrl: () -> Unit) {
                 style = MaterialTheme.typography.titleSmall,
             )
             val meta = buildString {
-                append(state.normalizedUrl.removePrefix("https://").removePrefix("http://"))
+                append(state.normalizedUrl.removePrefix("https://"))
                 if (!status?.version.isNullOrBlank()) {
                     append(" · ")
-                    append(status?.version)
+                    append(status.version)
                 }
             }
             Text(

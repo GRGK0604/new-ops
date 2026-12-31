@@ -1,6 +1,6 @@
 package com.newapi.ops.ui.components
 
-import kotlinx.coroutines.flow.drop
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
@@ -19,6 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.common.PagingState
+import kotlinx.coroutines.flow.drop
+
+internal val PagingCacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f)
 
 @Composable
 fun LoadMoreTrigger(

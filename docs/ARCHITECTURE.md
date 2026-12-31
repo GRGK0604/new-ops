@@ -17,7 +17,6 @@ New-API 安卓管理客户端。界面实现位于 `app/java/com/new-api/ops/ui/
 app/java/com/new-api/ops/
   App.kt                 Application + AppContainer（仅应用级依赖：HTTP、SiteStore、UiPreferences、公开状态缓存）
   SiteSession.kt         站点级会话：SiteApis、跨页一次性请求、revision 与角标刷新通知
-  SessionBadges.kt       会话角标统计：监听资源版本、合并刷新、分页去重计数
   MainActivity.kt
   data/
     ApiClient.kt         请求构造、鉴权头与会话刷新
@@ -32,7 +31,7 @@ app/java/com/new-api/ops/
     common/              PagingState.kt、UiMessage.kt、StatusLevel.kt、SheetSubmitState.kt、SecurityVerification.kt、TimeRange.kt（日志 / 概览共用的时间范围预设）
     state/               纯逻辑状态原语：paging/PageSession.kt、Selection.kt、ReadGeneration.kt
     components/          跨页面复用的 UI 组件（GlassSurface、FloatingTopBar、FloatingFilters、SubPageScaffold、Buttons、ExpandableFilterStrip、TimeRangeStrip、DateRangePickerSheet、FieldReveal …）
-    nav/                 AppNavHost 持有站点外壳与 ShellStoreHolder，MainTabsShell 协调抽屉与标签，ShellRoutes 按功能注册路由，SubScreen 定义子页转场
+    nav/                 AppNavHost 持有站点外壳与 ShellStoreHolder，MainTabsShell 协调抽屉与标签，DrawerBadgesViewModel 合并角标刷新并分页去重计数，ShellRoutes 按功能注册路由，SubScreen 定义子页转场
     home/                概览页、图表、公告弹层、时间窗解析（UsageWindow）及聚合纯函数
     channels/            渠道列表、详情、表单、模型映射编辑及统一投影提交/测速/批量编辑协调器；表单的扩展选项由 ChannelSettingSpecs.kt 的声明式字段规格表驱动，ChannelSettingsCodec.kt 负责 `setting` / `settings` 编解码与请求构造
     tokens/              令牌列表、详情、表单、创建结果页

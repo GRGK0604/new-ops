@@ -38,7 +38,6 @@ data class MeUiState(
     val dialog: MeDialog? = null,
     val sheet: SheetSubmitState = SheetSubmitState(),
     val isLoadingAff: Boolean = false,
-    val isLoggingOut: Boolean = false,
     val checkedInToday: Boolean? = null,
     val checkinRefreshFailed: Boolean = false,
     val twoFaStatus: TwoFaStatus? = null,
@@ -295,12 +294,7 @@ class MeViewModel(
     fun logout() {
         val site = container.siteStore.getSite(siteId) ?: return
         if (site.sessionVersion != session.sessionVersion) return
-        if (_state.value.isLoggingOut) return
-        _state.update { it.copy(isLoggingOut = true) }
-        // Clear local credentials immediately, then best-effort server revoke in app scope
-        // using the captured old credentials so in-flight refreshes cannot revive this session.
         container.logout(site)
-        _state.update { it.copy(isLoggingOut = false) }
     }
 
     fun clearMessage(id: Long) {

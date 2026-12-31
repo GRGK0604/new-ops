@@ -4,8 +4,6 @@ import com.newapi.ops.SiteSession
 import com.newapi.ops.data.ApiException
 import com.newapi.ops.data.SelfApi
 import com.newapi.ops.data.isMissingRouteError
-import com.newapi.ops.data.model.SecurityProof
-import com.newapi.ops.data.model.SecurityVerifyMethods
 import com.newapi.ops.util.shortenServerMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -52,40 +50,13 @@ data class SecurityVerifyState(
  * 请求跑在宿主的 [scope]（viewModelScope）里，弹层重建或页面离场都不会中断续行。
  * [T] 是宿主自己的「验证通过后要做什么」，纯数据。
  */
-class SecurityVerifier<T> internal constructor(
+class SecurityVerifier<T>(
     private val scope: CoroutineScope,
-    private val fetchMethods: suspend (scope: String) -> SecurityVerifyMethods,
-    private val verify: suspend (
-        scope: String,
-        method: String,
-        context: JsonObject?,
-        password: String?,
-        code: String?,
-        encryptPassword: Boolean,
-    ) -> SecurityProof,
-    private val isVerifyApiMissing: () -> Boolean = { false },
-    private val markVerifyApiMissing: () -> Unit = {},
+    private val session: SiteSession,
     private val onVerified: (request: T, proof: String?) -> Unit,
-    private val onSheetShown: () -> Unit = {},
-    private val onDismissed: (request: T) -> Unit = {},
+    private val onSheetShown: () -> Unit,
+    private val onDismissed: (request: T) -> Unit,
 ) {
-    constructor(
-        scope: CoroutineScope,
-        session: SiteSession,
-        onVerified: (request: T, proof: String?) -> Unit,
-        onSheetShown: () -> Unit,
-        onDismissed: (request: T) -> Unit,
-    ) : this(
-        scope = scope,
-        fetchMethods = session.apis.selfApi::getVerifyMethods,
-        verify = session.apis.selfApi::verifySecurity,
-        isVerifyApiMissing = { session.verifyApiMissing },
-        markVerifyApiMissing = session::markVerifyApiMissing,
-        onVerified = onVerified,
-        onSheetShown = onSheetShown,
-        onDismissed = onDismissed,
-    )
-
     private val _state = MutableStateFlow<SecurityVerifyState?>(null)
     val state: StateFlow<SecurityVerifyState?> = _state.asStateFlow()
 
@@ -104,7 +75,7 @@ class SecurityVerifier<T> internal constructor(
         _state.value = null
         prevJob?.cancel()
 
-        if (isVerifyApiMissing()) {
+        if (session.verifyApiMissing) {
             this.request = null
             onVerified(request, null)
             return
@@ -119,7 +90,7 @@ class SecurityVerifier<T> internal constructor(
                 }
             }
             try {
-                val info = fetchMethods(prompt.scope)
+                val info = session.apis.selfApi.getVerifyMethods(prompt.scope)
                 reveal.cancel()
                 if (generation != gen) return@launch
                 val available = info.methods.filter { it.available }.map { it.method }
@@ -141,7 +112,7 @@ class SecurityVerifier<T> internal constructor(
                 reveal.cancel()
                 if (generation != gen) return@launch
                 val missingRoute = isMissingRouteError(e, SelfApi.VERIFY_METHODS_PATH)
-                if (missingRoute) markVerifyApiMissing()
+                if (missingRoute) session.markVerifyApiMissing()
                 if (missingRoute || (e is ApiException && e.code == CODE_SCOPE_MISMATCH)) {
                     // 旧版服务端没有 /api/verify/methods 路由或不认识该 scope，说明此操作在服务端无需二次验证。
                     val pending = this@SecurityVerifier.request
@@ -178,7 +149,7 @@ class SecurityVerifier<T> internal constructor(
         _state.update { it?.copy(isSubmitting = true, error = null) }
         val started = scope.launch {
             try {
-                val result = verify(
+                val result = session.apis.selfApi.verifySecurity(
                     st.prompt.scope,
                     method,
                     st.prompt.context,
@@ -234,7 +205,7 @@ class SecurityVerifier<T> internal constructor(
         _state.value = null
     }
 
-    companion object {
+    private companion object {
         const val CODE_SCOPE_MISMATCH = "SECURITY_PROOF_SCOPE_MISMATCH"
 
         /** 预检慢于此时长才露出加载态弹层；快于它的免验证答复不会让弹层闪一下。 */

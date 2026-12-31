@@ -4,10 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -72,7 +70,6 @@ internal fun tokenHighlightScrollIndex(tokens: List<Token>, targetId: Long, hasS
     return idx + if (hasSearchSummary) 1 else 0
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TokensScreen(
     container: AppContainer,
@@ -91,8 +88,7 @@ fun TokensScreen(
     val highlight by viewModel.tokenHighlight.collectAsStateWithLifecycle()
     val highlightedTokenId = highlight?.tokenId
 
-    val cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f) }
-    val listState = rememberLazyListState(cacheWindow = cacheWindow)
+    val listState = rememberLazyListState()
 
     var showSortSheet by remember { mutableStateOf(false) }
     // 确认弹窗打开时冻结目标集合：弹窗显示的数量就是执行时提交的对象。

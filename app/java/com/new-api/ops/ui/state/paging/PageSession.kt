@@ -90,26 +90,12 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
                 )
             }
             try {
-                val collected = mutableListOf<T>()
-                var pageNum = 0
-                var loadedRaw = 0L
-                var total: Long
-                var hasMore: Boolean
-                do {
-                    pageNum++
-                    val batch = fetchPage(query, pageNum)
-                    total = batch.total
-                    loadedRaw += batch.rawCount
-                    collected.addAll(batch.items)
-                    hasMore = hasMorePages(batch.rawCount, loadedRaw, total)
-                } while (hasMore && needMore(collected))
-
+                val (cursor, loaded) = fetchPages(query, null, fetchPage, needMore)
                 if (gen != generation) return@launch
-                val queryChanged = shown?.query != query
-                onLoaded(PageLoaded(donePaging(total, hasMore), collected, query, queryChanged))
+                onLoaded(loaded)
                 // onLoaded 提交状态之后没有挂起点，游标与展示的结果同步替换。
                 if (gen != generation) return@launch
-                shown = Cursor(query, pageNum, loadedRaw, hasMore)
+                shown = cursor
                 committedGeneration = gen
                 onCommitted()
             } catch (e: CancellationException) {
@@ -153,24 +139,11 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
         appendJob = scope.launch {
             updatePaging { it.copy(isLoadingMore = true, loadMoreError = null) }
             try {
-                val added = mutableListOf<T>()
-                var pageNum = start.page
-                var loadedRaw = start.rawLoaded
-                var total: Long
-                var hasMore: Boolean
-                do {
-                    pageNum++
-                    val batch = fetchPage(start.query, pageNum)
-                    total = batch.total
-                    loadedRaw += batch.rawCount
-                    added.addAll(batch.items)
-                    hasMore = hasMorePages(batch.rawCount, loadedRaw, total)
-                } while (hasMore && needMore(added))
-
+                val (cursor, loaded) = fetchPages(start.query, start, fetchPage, needMore)
                 if (gen != generation || shown !== start) return@launch
-                onAppended(PageLoaded(donePaging(total, hasMore), added, start.query, queryChanged = false))
+                onAppended(loaded)
                 if (gen != generation || shown !== start) return@launch
-                shown = Cursor(start.query, pageNum, loadedRaw, hasMore)
+                shown = cursor
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -179,6 +152,30 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
                 updatePaging { it.copy(isLoadingMore = false, loadMoreError = msg) }
             }
         }
+    }
+
+    /** 只计算下一游标，展示回调成功且代次仍匹配时才提交。 */
+    private suspend fun fetchPages(
+        query: Q,
+        start: Cursor<Q>?,
+        fetchPage: suspend (Q, Int) -> PageBatch<T>,
+        needMore: (List<T>) -> Boolean,
+    ): Pair<Cursor<Q>, PageLoaded<Q, T>> {
+        val items = mutableListOf<T>()
+        var page = start?.page ?: 0
+        var rawLoaded = start?.rawLoaded ?: 0L
+        var batch: PageBatch<T>
+        var hasMore: Boolean
+        do {
+            batch = fetchPage(query, ++page)
+            rawLoaded += batch.rawCount
+            items.addAll(batch.items)
+            hasMore = hasMorePages(batch.rawCount, rawLoaded, batch.total)
+        } while (hasMore && needMore(items))
+
+        val cursor = Cursor(query, page, rawLoaded, hasMore)
+        val loaded = PageLoaded(donePaging(batch.total, hasMore), items, query, queryChanged = shown?.query != query)
+        return cursor to loaded
     }
 
     private fun donePaging(total: Long, hasMore: Boolean) = PagingState(
@@ -193,12 +190,9 @@ class PageSession<Q : Any, T>(private val scope: CoroutineScope) {
 }
 
 /**
- * 搜索框的防抖与立即提交：输入时草稿立即变化，停顿 [delayMs] 后提交；回车或关闭搜索立即提交并取消待提交。
+ * 搜索框的防抖与立即提交：输入时草稿立即变化，停顿 [SEARCH_DEBOUNCE_MS] 毫秒后提交；回车或关闭搜索立即提交并取消待提交。
  */
-class QueryDebouncer(
-    private val scope: CoroutineScope,
-    private val delayMs: Long = SEARCH_DEBOUNCE_MS,
-) {
+class QueryDebouncer(private val scope: CoroutineScope) {
     private var job: Job? = null
 
     val isPending: Boolean get() = job?.isActive == true
@@ -206,7 +200,7 @@ class QueryDebouncer(
     fun schedule(commit: () -> Unit) {
         job?.cancel()
         job = scope.launch {
-            kotlinx.coroutines.delay(delayMs)
+            kotlinx.coroutines.delay(SEARCH_DEBOUNCE_MS)
             commit()
         }
     }
@@ -220,7 +214,7 @@ class QueryDebouncer(
         job?.cancel()
     }
 
-    companion object {
+    private companion object {
         const val SEARCH_DEBOUNCE_MS = 280L
     }
 }

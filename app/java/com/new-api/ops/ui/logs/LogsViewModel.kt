@@ -49,7 +49,7 @@ class LogsViewModel(
 
     fun loadNextPage(retry: Boolean = false) = pages.loadNextPage(retry)
 
-    private val debouncer = QueryDebouncer(viewModelScope, SEARCH_DEBOUNCE_MS)
+    private val debouncer = QueryDebouncer(viewModelScope)
     private var initialized = false
 
     private fun updateState(transform: (LogsState) -> LogsState) {
@@ -450,8 +450,6 @@ class LogsViewModel(
     }
 
     companion object {
-        private const val SEARCH_DEBOUNCE_MS = 280L
-
         fun factory(container: AppContainer, session: SiteSession): ViewModelProvider.Factory = viewModelFactory {
             initializer { LogsViewModel(container, session) }
         }

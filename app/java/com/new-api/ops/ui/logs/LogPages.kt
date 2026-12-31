@@ -1,8 +1,5 @@
 package com.newapi.ops.ui.logs
 
-import kotlinx.coroutines.CoroutineScope
-import com.newapi.ops.ui.state.paging.PageLoaded
-import androidx.lifecycle.viewModelScope
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteSession
 import com.newapi.ops.data.AuditApiMissingException
@@ -12,7 +9,9 @@ import com.newapi.ops.data.model.LogStat
 import com.newapi.ops.data.model.SiteStatus
 import com.newapi.ops.ui.common.UiMessage
 import com.newapi.ops.ui.state.paging.PageBatch
+import com.newapi.ops.ui.state.paging.PageLoaded
 import com.newapi.ops.ui.state.paging.PageSession
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -308,7 +307,7 @@ internal class LogPages(
         val cur = _state.value
         val pageQuery = buildAuditQuery(cur, isAdmin, auditLoader.forcedSelf)
         // 首屏主列表的实际范围与失败条数；只有成功时才能在 onLoaded 提交。
-        var firstPage: AuditFirstPage? = null
+        lateinit var firstPage: AuditFirstPage
 
         auditPager.reload(
             query = pageQuery,
@@ -333,7 +332,7 @@ internal class LogPages(
             fallbackError = "加载审计日志失败",
             onCommitted = {
                 // 这次查询带了用户名，但实际退回了只看自己：按新的身份重新解析一次查询。
-                if (pageQuery.filter.username != null && firstPage?.scope == AuditScope.Self) {
+                if (pageQuery.filter.username != null && firstPage.scope == AuditScope.Self) {
                     reload(showSkeleton = false)
                 }
             },
@@ -342,10 +341,10 @@ internal class LogPages(
 
     private suspend fun commitAuditPage(
         loaded: PageLoaded<AuditPageQuery, AuditLogEntry>,
-        firstPage: AuditFirstPage?,
+        firstPage: AuditFirstPage,
     ) {
         val siteStatus = container.statuses.value[siteId]
-        val actualScope = firstPage?.scope
+        val actualScope = firstPage.scope
         val (snapshot, sections) = withContext(Dispatchers.Default) {
             val keyed = AuditSectionPresenter.index(loaded.items)
             val snap = AuditSnapshot(entries = keyed, entryByKey = keyed.toMap())
@@ -359,11 +358,11 @@ internal class LogPages(
         reprojectJob?.cancel()
         rawSnapshot = RawLogSnapshot(version = rawSnapshot.version + 1)
         updateState { st ->
-            AuditScopeSync.apply(st, actualScope).copy(
+            st.withAuditScope(actualScope).copy(
                 paging = loaded.paging,
                 showingAudit = true,
                 auditSections = sections,
-                auditFailureCount = firstPage?.failureCount,
+                auditFailureCount = firstPage.failureCount,
                 sections = emptyList(),
                 sectionsVersion = rawSnapshot.version,
                 resultMatchHint = loaded.query.matchHint,
@@ -379,7 +378,7 @@ internal class LogPages(
             return
         }
         _state.update {
-            AuditScopeSync.apply(it, null).copy(
+            it.copy(
                 paging = it.paging.copy(
                     isLoading = false,
                     isRefreshing = false,
@@ -399,7 +398,7 @@ internal class LogPages(
             fetchPage = { q, page ->
                 // 用首屏那次查询（含当时解析的时间窗）；实际范围必须与首屏一致。
                 val loaded = auditLoader.loadPage(q.wantAll, page, PAGE_SIZE, q.filter)
-                if (auditLoader.canAppend(auditShownScope, loaded)) {
+                if (auditShownScope == loaded.scope) {
                     PageBatch(loaded.page.items, loaded.page.total)
                 } else {
                     // 权限在翻页途中变化：这一页是另一范围，不能拼进当前列表。
@@ -410,7 +409,6 @@ internal class LogPages(
             onAppended = { loaded ->
                 if (scopeChanged) {
                     // 作废这次追加，按新的实际范围重载首屏，不能混合 All 与 Self 分页。
-                    scopeChanged = false
                     reload(showSkeleton = false)
                     return@loadMore
                 }

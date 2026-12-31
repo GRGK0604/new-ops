@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.newapi.ops.AppContainer
 import com.newapi.ops.ui.components.LocalListEnter
+import com.newapi.ops.ui.components.PagingCacheWindow
 import com.newapi.ops.ui.components.RollingNumber
 import com.newapi.ops.ui.components.animateListItem
 import com.newapi.ops.ui.components.pagingFooter
@@ -44,6 +45,7 @@ internal fun ChannelList(
     val listEnter = LocalListEnter.current
     LazyColumn(
         state = listState,
+        cacheWindow = PagingCacheWindow,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topContentPadding + 4.dp, bottom = 88.dp + navBarBottom),
     ) {

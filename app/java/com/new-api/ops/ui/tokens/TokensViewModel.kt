@@ -152,6 +152,11 @@ class TokensViewModel(
         }
     }
 
+    private suspend fun fetchPage(query: String, page: Int): PageBatch<Token> {
+        val data = apis.tokenApi.search(query, page, PAGE_SIZE)
+        return PageBatch(data.items, data.total)
+    }
+
     fun reload(showSkeleton: Boolean = false, showRefreshIndicator: Boolean = false) {
         val site = container.siteStore.getSite(siteId) ?: return
         if (!site.isLoggedIn) return
@@ -165,10 +170,7 @@ class TokensViewModel(
             showRefreshIndicator = showRefreshIndicator,
             hasExistingItems = cur.rawTokens.isNotEmpty(),
             updatePaging = { transform -> _state.update { it.copy(paging = transform(it.paging)) } },
-            fetchPage = { query, page ->
-                val data = fetchTokenPage(apis, page, query, PAGE_SIZE)
-                PageBatch(data.items, data.total)
-            },
+            fetchPage = ::fetchPage,
             needMore = { collected ->
                 // 补页绑定发起时的筛选：筛选变了就停下，由新筛选自己决定要不要补。
                 boundFilter != TokenStatusFilter.All &&
@@ -211,10 +213,7 @@ class TokensViewModel(
             paging = cur.paging,
             retry = retry,
             updatePaging = { transform -> _state.update { it.copy(paging = transform(it.paging)) } },
-            fetchPage = { query, page ->
-                val data = fetchTokenPage(apis, page, query, PAGE_SIZE)
-                PageBatch(data.items, data.total)
-            },
+            fetchPage = ::fetchPage,
             needMore = { added ->
                 boundFilter != TokenStatusFilter.All &&
                     _state.value.statusFilter == boundFilter &&

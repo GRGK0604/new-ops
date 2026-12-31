@@ -14,6 +14,7 @@ import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import okhttp3.Headers
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -36,11 +37,8 @@ class ApiClient private constructor(
         siteStore: SiteStore,
         json: Json = AppJson,
     ) : this(
-        // 公开接口允许重定向，每一跳都在发送前重新检查明文地址。
-        httpClient = httpClient.newBuilder().addNetworkInterceptor { chain ->
-            if (!isAllowedSiteUrl(chain.request().url.toString())) throw CleartextRejected()
-            chain.proceed(chain.request())
-        }.build(),
+        // 公开接口可在 HTTPS 之间重定向，禁止先连接明文目标再检查。
+        httpClient = httpClient.newBuilder().followSslRedirects(false).build(),
         noRedirectClient = httpClient.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)
@@ -395,7 +393,7 @@ class ApiClient private constructor(
         return try {
             val client = if (allowRedirects) httpClient else noRedirectClient
             client.executeCall(request) { res ->
-                json.parseApiResponse(res, allowRedirects, deserializer)
+                json.parseApiResponse(res, deserializer)
             }
         } catch (e: ApiException) {
             Result.failure(e)
@@ -416,13 +414,9 @@ class ApiClient private constructor(
 
     private fun originOf(baseUrl: String): String? {
         val url = baseUrl.toHttpUrlOrNull() ?: return null
-        if (!url.scheme.equals("https", ignoreCase = true)) return null
-        val defaultPort = okhttp3.HttpUrl.defaultPort(url.scheme)
-        return if (url.port != defaultPort) {
-            "${url.scheme}://${url.host}:${url.port}"
-        } else {
-            "${url.scheme}://${url.host}"
-        }
+        if (!url.isHttps) return null
+        // 交给 OkHttp 处理 IPv6 方括号和默认端口，Origin 不带路径或用户信息。
+        return HttpUrl.Builder().scheme(url.scheme).host(url.host).port(url.port).build().toString().removeSuffix("/")
     }
 
     private fun isTerminalAuthError(code: String?): Boolean =

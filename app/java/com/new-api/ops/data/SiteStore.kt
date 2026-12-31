@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import com.newapi.ops.data.model.SelfUser
 import com.newapi.ops.data.model.Site
+import com.newapi.ops.util.isAllowedSiteUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -121,7 +122,7 @@ class SiteStore(
         true
     }
 
-    fun selectSite(siteId: String) = synchronized(lock) {
+    fun selectSite(siteId: String): Unit = synchronized(lock) {
         if (_sites.value.none { it.id == siteId }) return
         persist(_sites.value, siteId)
     }
@@ -177,11 +178,12 @@ class SiteStore(
         val raw = prefs.getString(KEY_SITES, null) ?: return emptyList()
         val stored = runCatching { json.decodeFromString<List<Site>>(raw) }.getOrNull() ?: return emptyList()
         // 旧版直接保存整个 Site。首次加载时在同一次编辑中迁移凭证并清除明文字段。
-        if (stored.any { it != it.metadata() }) {
-            writeSites(stored, loadCurrentSiteId(), emptyList())
-            return stored
-        }
+        val legacy = stored.any { it != it.metadata() }
+        if (legacy) writeSites(stored, loadCurrentSiteId(), emptyList())
         return stored.map { site ->
+            // 保留旧地址供用户修改，HTTP 会话不解密、不恢复，也不转移到新地址。
+            if (!isAllowedSiteUrl(site.baseUrl)) return@map site.metadata()
+            if (legacy) return@map site
             val encrypted = prefs.getString(SESSION_PREFIX + site.id, null) ?: return@map site
             try {
                 cipher.decrypt(site, encrypted)

@@ -332,7 +332,7 @@ class ModelPricingViewModel(
             }
             val (trailingPrimary, trailingSecondary) = when {
                 unset -> "未设置" to "点击配置"
-                perCall -> "$${formatPriceNumber(p ?: 0.0)}" to "每次调用"
+                perCall -> "$${formatPriceNumber(p)}" to "每次调用"
                 else -> {
                     val rv = r ?: 0.0
                     val cv = c ?: 1.0

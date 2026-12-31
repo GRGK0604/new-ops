@@ -280,7 +280,7 @@ internal fun AppSheetScope.ModelCandidatesBody(
     val swapOffsetPx = remember(density) { with(density) { 4.dp.roundToPx() } }
     // 首次打开时请求还没发出、候选为 null，同样显示骨架。
     val loading = isLoading || candidates == null
-    val failed = !loading && candidates?.fromUpstream == false
+    val failed = !loading && !candidates.fromUpstream
 
     SearchField(
         query = query,
@@ -306,7 +306,7 @@ internal fun AppSheetScope.ModelCandidatesBody(
     }
     if (failed) {
         Text(
-            text = "获取上游失败：${candidates?.error ?: "未知错误"}。下面是内置候选模型，不是上游返回的。",
+            text = "获取上游失败：${candidates.error ?: "未知错误"}。下面是内置候选模型，不是上游返回的。",
             color = colors.warn,
             style = FormHintStyle,
             modifier = Modifier

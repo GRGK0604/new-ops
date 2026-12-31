@@ -57,7 +57,7 @@ internal fun SiteUrlStep(
             onValueChange = onUrlChange,
             label = "站点地址",
             placeholder = "https://api.example.com",
-            hint = "支持 HTTPS 或局域网 HTTP，未写协议默认按 https:// 处理",
+            hint = "仅支持 HTTPS，省略协议时自动补全 https://",
             enabled = !state.isLoading,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Uri,

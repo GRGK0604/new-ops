@@ -31,7 +31,7 @@
 
 ### 从源码构建
 
-需要 JDK 17 和 Android SDK（compileSdk 36）
+需要 JDK 17 和 Android SDK（平台 android-37.1，Build Tools 36.0.0）
 
 ```bash
 git clone https://github.com/GRGK0604/new-ops.git
@@ -82,6 +82,7 @@ python -c "import base64,pathlib; print(base64.b64encode(pathlib.Path('release.k
 ## 使用方式
 
 - 打开 App 后填入站点地址，例如 `https://api.example.com`，再用 New-API 的账号和密码登录；账号开启了两步验证的，会提示输入验证码
+- 所有站点（含局域网和本机）只允许 HTTPS。已有 HTTP 站点需先在服务端配置 HTTPS，再在连接页修改地址并重新登录。客户端不会通过 HTTP 探测站点或沿用旧凭证。
 - 需要 New-API v1.0.0-rc.22 或更新版本
 - 用管理员账号登录时，会多出渠道、用户、兑换码、分组、模型定价和系统设置这几个入口；普通用户只看得到自己的用量、日志和令牌
 - 想再加一个站点，在「我的」里添加；切换站点也在这里

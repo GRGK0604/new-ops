@@ -4,11 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
@@ -58,7 +56,6 @@ import com.newapi.ops.ui.components.rememberExpandableStripState
 import com.newapi.ops.ui.theme.AppTheme
 import com.newapi.ops.ui.theme.Motion
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChannelsScreen(
     container: AppContainer,
@@ -77,8 +74,7 @@ fun ChannelsScreen(
     val channelRevision by viewModel.channelRevision.collectAsStateWithLifecycle()
     val pendingChannelGroup by viewModel.pendingChannelGroup.collectAsStateWithLifecycle()
 
-    val cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f) }
-    val listState = rememberLazyListState(cacheWindow = cacheWindow)
+    val listState = rememberLazyListState()
 
     var showSortSheet by remember { mutableStateOf(false) }
     // 打开时冻结目标：应用后多选会被清空，弹层仍要完整播完下滑；确认弹窗显示的数量就是提交的对象。
@@ -126,7 +122,7 @@ fun ChannelsScreen(
     }
 
     ChannelBatchDialogs(
-        uiState, viewModel, knownGroups, bulkGroupTargets, batchDeleteTargets,
+        viewModel, knownGroups, bulkGroupTargets, batchDeleteTargets,
         onCloseGroups = { bulkGroupTargets = null },
         onCloseDelete = { batchDeleteTargets = null },
     )
@@ -407,7 +403,6 @@ private fun ChannelSortSheet(
 
 @Composable
 private fun ChannelBatchDialogs(
-    uiState: ChannelsState,
     viewModel: ChannelsViewModel,
     knownGroups: List<GroupInfo>,
     bulkGroupTargets: List<Channel>?,

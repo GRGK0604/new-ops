@@ -1,10 +1,8 @@
 package com.newapi.ops.ui.logs
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Tune
@@ -38,7 +36,6 @@ import com.newapi.ops.ui.components.TopBarSearchConfig
 import com.newapi.ops.ui.components.rememberTimeRangeStripState
 import com.newapi.ops.ui.theme.AppTheme
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LogsScreen(
     container: AppContainer,
@@ -55,8 +52,7 @@ fun LogsScreen(
     val uiState by viewModel.state.collectAsStateWithLifecycle()
     val statuses by viewModel.statuses.collectAsStateWithLifecycle()
 
-    val cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.25f) }
-    val listState = rememberLazyListState(cacheWindow = cacheWindow)
+    val listState = rememberLazyListState()
     val siteStatus = statuses[session.siteId]
 
     val rangeStrip = rememberTimeRangeStripState()

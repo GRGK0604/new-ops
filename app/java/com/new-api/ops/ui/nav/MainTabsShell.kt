@@ -30,7 +30,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.newapi.ops.AppContainer
-import com.newapi.ops.DrawerBadges
 import com.newapi.ops.SiteSession
 import com.newapi.ops.data.model.Site
 import com.newapi.ops.ui.theme.AppTheme
@@ -219,6 +218,16 @@ private fun MainTabGraph(navController: NavHostController, topLevelRoutes: Set<S
         },
         popExitTransition = {
             fadeOut(Motion.fadeOutFast())
+        },
+        // Keep predictive pop aligned with the horizontal pop transition. Navigation 2.10
+        // otherwise defaults to scaleOut(0.7f).
+        predictivePopEnterTransition = {
+            slideInHorizontally(Motion.moveTween(Motion.Slow)) { width ->
+                -(width * 0.24f).roundToInt()
+            }
+        },
+        predictivePopExitTransition = {
+            slideOutHorizontally(Motion.moveTween(Motion.Slow)) { width -> width }
         },
     ) {
         with(routes) {

@@ -91,10 +91,6 @@ internal class AuditLogLoader(
         return AuditFirstPage(page = main.page, scope = main.scope, failureCount = failureCount)
     }
 
-    /** 追加页必须与首屏实际范围一致；不一致时这一页作废，调用方重载首屏。 */
-    fun canAppend(committed: AuditScope?, loaded: AuditPageLoad): Boolean =
-        committed != null && committed == loaded.scope
-
     private suspend fun loadFailureCount(scope: AuditScope, filter: AuditQueryFilter): Long? {
         val sameScopeFilter = filter.copy(
             result = AuditResult.Failure,
@@ -106,23 +102,14 @@ internal class AuditLogLoader(
     }
 }
 
-/**
- * 首屏主列表结果同步到展示范围的协议（纯逻辑，ViewModel 在 onLoaded / onError 使用）。
- *
- * - [scope] 非 null：首屏成功，展示范围就是实际请求范围。Self 下用户名筛选不可用：
- *   清掉 [LogsState.auditUsername]，并按新范围重算 [LogsState.auditSearchField]。
- * - [scope] 为 null：首屏失败，原展示范围（selfOnly、用户名、搜索字段）保持不动。
- */
-internal object AuditScopeSync {
-    fun apply(state: LogsState, scope: AuditScope?): LogsState {
-        if (scope == null) return state
-        val selfOnly = scope == AuditScope.Self && state.isAdmin
-        val next = state.copy(
-            auditSelfOnly = selfOnly,
-            auditUsername = if (selfOnly) "" else state.auditUsername,
-        )
-        return next.copy(auditSearchField = auditSearchFieldForState(next, next.searchQuery))
-    }
+/** 只在首屏成功后切换实际范围，Self 下清掉用户名并重新推断搜索字段。 */
+internal fun LogsState.withAuditScope(scope: AuditScope): LogsState {
+    val selfOnly = scope == AuditScope.Self && isAdmin
+    val next = copy(
+        auditSelfOnly = selfOnly,
+        auditUsername = if (selfOnly) "" else auditUsername,
+    )
+    return next.copy(auditSearchField = auditSearchFieldForState(next, next.searchQuery))
 }
 
 /** 「管理」下搜索框匹配的字段。旧版接口只能按用户名查（管理日志没有 Request ID）。 */

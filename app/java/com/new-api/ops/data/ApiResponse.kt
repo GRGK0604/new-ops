@@ -57,8 +57,6 @@ data class RawApiResponse<T>(
     val headers: Headers,
 )
 
-internal class CleartextRejected : IOException()
-
 /** 在 OkHttp 工作线程消费并关闭响应，读取响应体期间取消协程也能中断请求。 */
 internal suspend fun <T> OkHttpClient.executeCall(request: Request, consume: (Response) -> T): T {
     return suspendCancellableCoroutine { cont ->
@@ -73,7 +71,6 @@ internal suspend fun <T> OkHttpClient.executeCall(request: Request, consume: (Re
                     is SocketTimeoutException -> "请求超时，请稍后重试"
                     is UnknownHostException -> "无法解析服务器域名，请检查站点地址"
                     is ConnectException -> "无法连接到服务器，请检查网络或地址"
-                    is CleartextRejected -> CLEARTEXT_REJECTED_MESSAGE
                     is SSLException -> "安全连接失败，请检查服务器证书"
                     else -> if (status == 0) "网络请求失败，请检查网络连接" else "服务器响应读取失败，请检查网络连接"
                 }
@@ -104,16 +101,17 @@ internal suspend fun <T> OkHttpClient.executeCall(request: Request, consume: (Re
 
 internal fun <T> Json.parseApiResponse(
     res: Response,
-    allowRedirects: Boolean,
     deserializer: DeserializationStrategy<T>,
 ): Result<RawApiResponse<T>> {
     val httpStatus = res.code
     val headers = res.headers
 
-    if (!allowRedirects && httpStatus in 300..399) {
-        return Result.failure(
-            ApiException("服务器返回重定向 ($httpStatus)，请检查站点地址是否准确", null, httpStatus),
-        )
+    // OkHttp 已跟随允许的跳转，剩余的重定向响应不能当作业务数据。
+    if (httpStatus in 300..399) {
+        val target = res.header("Location")?.let { res.request.url.resolve(it) }
+        val message = if (target?.isHttps == false) CLEARTEXT_REJECTED_MESSAGE
+            else "服务器返回重定向 ($httpStatus)，请检查站点地址是否准确"
+        return Result.failure(ApiException(message, httpStatus = httpStatus))
     }
 
     val requiresSuccess = deserializer.descriptor.serialName == "kotlin.Unit" ||

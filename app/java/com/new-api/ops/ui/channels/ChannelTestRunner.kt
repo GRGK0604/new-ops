@@ -9,7 +9,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import java.util.concurrent.atomic.AtomicInteger
 
 data class ChannelTestSummary(
     val passed: Int,
@@ -20,24 +19,20 @@ data class ChannelTestSummary(
  * 渠道并发测速调度器，复用在「全部启用测速」和「批量选中测速」两处。
  * 信号量限制并发网络请求数，按渠道 ID 交付不可变结果，由宿主 ViewModel 局部更新受影响的行。
  */
-class ChannelTestRunner(
-    private val channelApi: ChannelApi,
-    private val concurrency: Int = DEFAULT_CONCURRENCY,
-) {
+class ChannelTestRunner(private val channelApi: ChannelApi) {
+    // 单个测速和批量测速可同时发起，同一列表的所有任务共享并发上限。
+    private val permits = Semaphore(4)
+
     suspend fun run(
         channelIds: List<Long>,
         onOutcome: (ChannelTestOutcome) -> Unit,
     ): ChannelTestSummary {
-        val sem = Semaphore(concurrency)
-        val passed = AtomicInteger(0)
-        val failed = AtomicInteger(0)
-        coroutineScope {
+        val passed = coroutineScope {
             channelIds.map { channelId ->
                 async {
-                    sem.withPermit {
+                    permits.withPermit {
                         val outcome = try {
                             val res = channelApi.test(channelId)
-                            passed.incrementAndGet()
                             ChannelTestOutcome.Passed(
                                 channelId = channelId,
                                 latencyMs = res.latencyMs,
@@ -45,21 +40,17 @@ class ChannelTestRunner(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            failed.incrementAndGet()
                             ChannelTestOutcome.Failed(
                                 channelId = channelId,
                                 error = shortenServerMessage(e.message ?: "测速失败"),
                             )
                         }
                         onOutcome(outcome)
+                        outcome is ChannelTestOutcome.Passed
                     }
                 }
-            }.awaitAll()
+            }.awaitAll().count { it }
         }
-        return ChannelTestSummary(passed = passed.get(), failed = failed.get())
-    }
-
-    companion object {
-        const val DEFAULT_CONCURRENCY = 4
+        return ChannelTestSummary(passed = passed, failed = channelIds.size - passed)
     }
 }

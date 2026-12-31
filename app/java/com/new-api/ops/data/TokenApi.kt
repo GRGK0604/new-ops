@@ -12,7 +12,6 @@ import com.newapi.ops.data.model.UserGroupOption
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 class TokenApi(private val client: ApiClient) {
@@ -28,20 +27,30 @@ class TokenApi(private val client: ApiClient) {
         ),
     ) ?: TokenPage()
 
-    suspend fun search(
-        keyword: String = "",
-        token: String = "",
-        page: Int = 1,
-        pageSize: Int = 30,
-    ): TokenPage = client.get<TokenPage?>(
-        path = "/api/token/search",
-        query = mapOf(
-            "keyword" to keyword.trim().takeIf { it.isNotEmpty() },
-            "token" to token.trim().takeIf { it.isNotEmpty() },
-            "p" to page.toString(),
-            "page_size" to pageSize.toString(),
-        ),
-    ) ?: TokenPage()
+    suspend fun search(query: String, page: Int, pageSize: Int): TokenPage {
+        val trimmed = query.trim()
+        val byKey = trimmed.startsWith("sk-", ignoreCase = true)
+        val value = if (byKey) trimmed.drop(3).trim() else trimmed
+        if (value.isEmpty()) return list(page, pageSize)
+
+        suspend fun request(pattern: String): TokenPage = client.get<TokenPage?>(
+            path = "/api/token/search",
+            query = mapOf(
+                (if (byKey) "token" else "keyword") to pattern,
+                "p" to page.toString(),
+                "page_size" to pageSize.toString(),
+            ),
+        ) ?: TokenPage()
+
+        // 仅自动添加的通配符可退回精确搜索，用户显式输入的模式原样请求一次。
+        if ('%' in value) return request(value)
+        return try {
+            request(if (byKey) "$value%" else "%$value%")
+        } catch (e: ApiException) {
+            if (!e.message.contains("exact", ignoreCase = true) && '%' !in e.message) throw e
+            request(value)
+        }
+    }
 
     suspend fun getById(id: Long): Token = client.get("/api/token/$id")
 
@@ -95,7 +104,7 @@ class TokenApi(private val client: ApiClient) {
     suspend fun getSelfGroups(): List<UserGroupOption> {
         val obj = client.get<JsonObject?>("/api/user/self/groups") ?: return emptyList()
         return obj.entries.map { (name, elem) ->
-            val groupObj = runCatching { elem.jsonObject }.getOrNull()
+            val groupObj = elem as? JsonObject
             val desc = groupObj?.get("desc")?.jsonPrimitive?.contentOrNull.orEmpty()
             val ratioPrim = groupObj?.get("ratio")?.jsonPrimitive
             val ratioNum = ratioPrim?.doubleOrNull

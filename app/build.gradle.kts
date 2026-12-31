@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -14,13 +13,16 @@ val keystoreProps = Properties().apply {
     }
 }
 
-kotlin.sourceSets.getByName("main").kotlin.setSrcDirs(listOf("java"))
-
 android {
     namespace = "com.newapi.ops"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
-    sourceSets.getByName("main").setRoot(".")
+    sourceSets.getByName("main") {
+        setRoot(".")
+        kotlin.directories.add("java")
+    }
 
     defaultConfig {
         applicationId = "com.newapi.ops"
@@ -29,10 +31,9 @@ android {
         versionCode = providers.gradleProperty("versionCode").orElse("1").get().toInt()
         versionName = providers.gradleProperty("versionName").orElse("0.1.0").get()
 
+        // 默认 APK 包含依赖提供的全部 ABI，发布工作流可单独指定 arm64-v8a。
         providers.gradleProperty("targetAbi").orNull?.let { targetAbi ->
-            ndk {
-                abiFilters += targetAbi
-            }
+            ndk.abiFilters.add(targetAbi)
         }
     }
 
@@ -62,10 +63,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildFeatures {

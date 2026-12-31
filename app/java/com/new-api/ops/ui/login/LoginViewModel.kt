@@ -7,7 +7,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.newapi.ops.AppContainer
 import com.newapi.ops.SiteApis
-import com.newapi.ops.data.ApiException
 import com.newapi.ops.data.AuthResponse
 import com.newapi.ops.data.model.Site
 import com.newapi.ops.data.model.SiteStatus
@@ -58,7 +57,10 @@ class LoginViewModel(
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
-        LoginUiState(urlInput = initialUrl.orEmpty()),
+        LoginUiState(
+            urlInput = initialUrl.orEmpty(),
+            error = if (!initialUrl.isNullOrBlank() && !isAllowedSiteUrl(initialUrl)) CLEARTEXT_REJECTED_MESSAGE else null,
+        ),
     )
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
 
@@ -184,21 +186,11 @@ class LoginViewModel(
         startAttempt { attempt ->
             _state.update { it.copy(isLoading = true, error = null) }
             try {
-                val encKey = try {
-                    container.authApi.getEncryptionKey(current.normalizedUrl)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (current.siteStatus?.passwordLoginEncryptionEnabled == true) {
-                        throw ApiException("获取登录加密公钥失败：${e.message ?: "请稍后重试"}")
-                    }
-                    null
-                }
                 val response = container.authApi.login(
                     baseUrl = current.normalizedUrl,
                     username = username,
                     password = password,
-                    encryptionKey = encKey,
+                    encryptionRequired = current.siteStatus?.passwordLoginEncryptionEnabled == true,
                 )
                 handleAuthResponse(response, attempt, context)
             } catch (e: CancellationException) {
@@ -276,14 +268,14 @@ class LoginViewModel(
         val status = context.siteStatus
         val fallbackName = context.normalizedUrl
             .removePrefix("https://")
-            .removePrefix("http://")
             .substringBefore('/')
         val existingSite = reloginSiteId?.let { container.siteStore.getSite(it) }
-        val targetId = if (existingSite != null && existingSite.baseUrl.equals(context.normalizedUrl, ignoreCase = true)) {
-            existingSite.id
-        } else {
-            UUID.randomUUID().toString()
-        }
+        val targetId = existingSite?.takeIf {
+            val oldUrl = it.baseUrl
+            oldUrl.equals(context.normalizedUrl, ignoreCase = true) ||
+                (oldUrl.startsWith("http://", ignoreCase = true) &&
+                    oldUrl.substringAfter("://") == context.normalizedUrl.substringAfter("://"))
+        }?.id ?: UUID.randomUUID().toString()
         val site = Site(
             id = targetId,
             name = status?.systemName?.ifBlank { fallbackName } ?: fallbackName,

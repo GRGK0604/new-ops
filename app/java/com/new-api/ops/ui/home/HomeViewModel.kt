@@ -85,10 +85,6 @@ class HomeViewModel(
     private var requestGeneration = 0L
     private var loadJob: Job? = null
 
-    /** 首页加载与公告弹层共用一条公告写入通道和代次，避免早发出的首页刷新覆盖后来打开的公告弹层。 */
-    private var noticeGeneration = 0L
-    private var noticeJob: Job? = null
-
     fun load(forceRefresh: Boolean = false) {
         val site = container.siteStore.getSite(siteId) ?: return
         if (!site.isLoggedIn) return
@@ -129,7 +125,7 @@ class HomeViewModel(
     private fun startLoad(site: Site, full: Boolean, placeholders: Boolean) {
         loadJob?.cancel()
         val gen = ++requestGeneration
-        val noticeGen = if (full) ++noticeGeneration else null
+        if (full) loadNotice()
         val zone = ZoneId.systemDefault()
         val nowSec = Instant.now().epochSecond
         val st = _state.value
@@ -151,8 +147,8 @@ class HomeViewModel(
 
         loadJob = viewModelScope.launch {
             try {
-                if (noticeGen != null) {
-                    loadFull(site, window, nowSec, zone, gen, noticeGen)
+                if (full) {
+                    loadFull(site, window, nowSec, zone, gen)
                 } else {
                     loadWindow(window, nowSec, zone, gen)
                 }
@@ -172,13 +168,9 @@ class HomeViewModel(
         nowSec: Long,
         zone: ZoneId,
         gen: Long,
-        noticeGen: Long,
     ) = coroutineScope {
         val userDeferred = async { runSuspendCatching { session.refreshSelf() }.getOrNull() }
         val statusDeferred = async { runSuspendCatching { container.refreshStatus(site) }.getOrNull() }
-        val noticeDeferred = async {
-            runSuspendCatching { apis.dashboardApi.getNotice() }.getOrNull()
-        }
 
         // 本地已有用户资料时并行发起概览请求，省掉等 /api/user/self 往返的一跳；服务端角色变化时按新角色补拉。
         val knownIsAdmin = site.user?.isAdmin
@@ -189,41 +181,20 @@ class HomeViewModel(
         val effectiveUser = userDeferred.await() ?: container.siteStore.getSite(site.id)?.user
         val isAdmin = effectiveUser?.isAdmin ?: site.isAdmin
 
-        val roleUnchanged = knownIsAdmin != null && knownIsAdmin == isAdmin
-        if (!roleUnchanged) {
+        val fetched = if (initialUsageDeferred != null && knownIsAdmin == isAdmin) {
+            initialUsageDeferred.await().getOrThrow()
+        } else {
             initialUsageDeferred?.cancel()
+            fetchUsage(isAdmin, window, nowSec)
         }
-
-        val usageDeferred = if (roleUnchanged) {
-            null
-        } else {
-            async { fetchUsage(isAdmin, window, nowSec) }
-        }
-
         val status = statusDeferred.await() ?: container.statuses.value[site.id]
-        val fetched = if (roleUnchanged) {
-            initialUsageDeferred!!.await().getOrThrow()
-        } else {
-            usageDeferred!!.await()
-        }
-        val noticeRaw = noticeDeferred.await()
-        val parsedNotice = noticeRaw?.let { raw ->
-            withContext(Dispatchers.Default) { NoticeParser.parse(raw) }
-        }
         val summary = withContext(Dispatchers.Default) {
             UsageAggregator.summarize(window, fetched, status?.enableDataExport, nowSec, zone)
         }
 
         if (gen != requestGeneration) return@coroutineScope
         hasFullLoaded = true
-        val canWriteNotice = noticeGen == noticeGeneration && parsedNotice != null
-        _state.update { prev ->
-            prev.withUsage(window, summary, nowSec, zone).copy(
-                isAdmin = isAdmin,
-                noticeBlocks = if (canWriteNotice) parsedNotice!! else prev.noticeBlocks,
-                noticeLoaded = canWriteNotice || prev.noticeLoaded,
-            )
-        }
+        _state.update { it.withUsage(window, summary, nowSec, zone).copy(isAdmin = isAdmin) }
     }
 
     /** 切换范围：账号、公告、角标都不变，只取新时间窗的数据：只发一次 `/api/data`。 */
@@ -284,28 +255,19 @@ class HomeViewModel(
         }
     }
 
-    /** Always refetches so a notice published after the first open still shows; cached blocks stay visible meanwhile. */
+    /** 首页预取和弹层共用同一在途请求，公告慢或失败不阻塞概览数据。 */
     fun loadNotice() {
         if (_state.value.isNoticeLoading) return
-        val noticeGen = ++noticeGeneration
-        noticeJob?.cancel()
-        noticeJob = viewModelScope.launch {
-            _state.update { it.copy(isNoticeLoading = true) }
+        _state.update { it.copy(isNoticeLoading = true) }
+        viewModelScope.launch {
             try {
-                val raw = runSuspendCatching { apis.dashboardApi.getNotice() }.getOrNull()
-                val parsed = raw?.let { withContext(Dispatchers.Default) { NoticeParser.parse(it) } }
-                if (noticeGen != noticeGeneration) return@launch
-                _state.update {
-                    it.copy(
-                        isNoticeLoading = false,
-                        noticeLoaded = true,
-                        noticeBlocks = parsed ?: it.noticeBlocks,
-                    )
-                }
+                val blocks = runSuspendCatching {
+                    val raw = apis.dashboardApi.getNotice()
+                    withContext(Dispatchers.Default) { NoticeParser.parse(raw) }
+                }.getOrNull() ?: return@launch
+                _state.update { it.copy(noticeBlocks = blocks, noticeLoaded = true) }
             } finally {
-                if (noticeGen == noticeGeneration) {
-                    _state.update { if (it.isNoticeLoading) it.copy(isNoticeLoading = false) else it }
-                }
+                _state.update { it.copy(isNoticeLoading = false) }
             }
         }
     }

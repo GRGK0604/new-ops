@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.newapi.ops.DrawerBadges
 import com.newapi.ops.data.model.Site
 import com.newapi.ops.data.model.SiteStatus
 import com.newapi.ops.ui.components.SiteAvatar
@@ -61,7 +60,7 @@ import com.newapi.ops.ui.theme.tabular
 import com.newapi.ops.util.formatQuota
 
 @Composable
-fun AppDrawerContent(
+internal fun AppDrawerContent(
     currentSite: Site,
     sites: List<Site>,
     siteStatus: SiteStatus?,

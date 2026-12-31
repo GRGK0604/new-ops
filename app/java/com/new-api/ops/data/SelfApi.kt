@@ -16,8 +16,6 @@ import kotlinx.serialization.json.JsonObject
 class SelfApi(
     private val client: ApiClient,
     private val authApi: AuthApi,
-    private val siteStore: SiteStore,
-    private val siteId: String? = null,
 ) {
     suspend fun topup(key: String): Long =
         client.post(
@@ -71,26 +69,15 @@ class SelfApi(
         encryptPassword: Boolean = false,
     ): SecurityProof {
         val body = if (method == "password" && encryptPassword && !password.isNullOrEmpty()) {
-            val baseUrl = (siteId?.let { siteStore.getSite(it) } ?: siteStore.currentSite.value)?.baseUrl
-                ?: throw ApiException("未登录站点")
-            val encKey = authApi.getEncryptionKey(baseUrl)
-            if (encKey.enabled && encKey.publicKey.isNotBlank()) {
-                val encrypted = authApi.encryptPassword(password, encKey.publicKey)
-                SecurityVerifyRequest(
-                    method = method,
-                    scope = scope,
-                    context = context,
-                    passwordEncrypted = encrypted,
-                    encryptionKeyId = encKey.kid,
-                )
-            } else {
-                SecurityVerifyRequest(
-                    method = method,
-                    scope = scope,
-                    context = context,
-                    password = password,
-                )
-            }
+            val key = authApi.getEncryptionKey(baseUrl = null, required = true)
+                ?: throw ApiException("站点未返回登录加密公钥")
+            SecurityVerifyRequest(
+                method = method,
+                scope = scope,
+                context = context,
+                passwordEncrypted = authApi.encryptPassword(password, key.publicKey),
+                encryptionKeyId = key.kid,
+            )
         } else {
             SecurityVerifyRequest(
                 method = method,
